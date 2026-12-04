@@ -1,0 +1,4 @@
+# Build output (./build.sh) and release archives
+TaskPanel.app/
+*.zip
+.DS_Store
