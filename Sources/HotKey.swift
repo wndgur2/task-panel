@@ -29,4 +29,12 @@ final class HotKey {
             return nil
         }
     }
+
+    /// Frees the combination; the object does nothing afterwards.
+    func unregister() {
+        if let hotKeyRef { UnregisterEventHotKey(hotKeyRef) }
+        if let handlerRef { RemoveEventHandler(handlerRef) }
+        hotKeyRef = nil
+        handlerRef = nil
+    }
 }

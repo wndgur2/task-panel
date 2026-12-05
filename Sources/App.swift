@@ -6,6 +6,12 @@ import SwiftUI
 struct TaskPanelMain {
     @MainActor
     static func main() {
+        // build.sh: `TaskPanel __iconset <dir>` writes the icon's PNGs for iconutil.
+        let args = CommandLine.arguments
+        if args.count == 3, args[1] == "__iconset" {
+            do { try AppIcon.writeIconset(to: args[2]) } catch { fputs("iconset: \(error)\n", stderr); exit(1) }
+            return
+        }
         if CLI.run() { return }
         let app = NSApplication.shared
         let delegate = AppDelegate()
@@ -70,7 +76,7 @@ final class FloatingPanel: NSPanel {
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     private let store = Store()
     private let state = PanelState()
     private var panel: FloatingPanel!
@@ -80,7 +86,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var clock: Timer?
     private var editorWindow: NSWindow?
     private var settingsWindow: NSWindow?
-    private var archiveWindow: NSWindow?
+    private var preferences: PreferencesModel?
+    private var statusItem: NSStatusItem?
+    private var shortcut: Shortcut? = ShortcutStore.load()
+    private var hotCornerEnabled = AppPrefs.hotCorner
     private let debug = DebugOptions()
     private let launchedAt = Date()
     private var hotKey: HotKey?
@@ -91,15 +100,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// panel, on `resumeCursor` (the new task after a save, else where it was).
     private var resumeKeyboard = false
     private var resumeCursor: KeyCursor?
+    /// When the pointer left the panel while it was hovered; hover ends `hoverGrace` later.
+    private var hoverLeftAt: Date?
+    /// The settings window is recording a new global shortcut (Esc cancels it there).
+    private var recordingShortcut = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.applicationIconImage = AppIcon.image
         buildMenu()
+        buildStatusItem()
         buildPanel()
         startTimers()
         startKeyboard()
         NotificationCenter.default.addObserver(
             self, selector: #selector(screensChanged),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(languageChanged), name: L10n.didChange, object: nil)
         applyDebugOptions()
     }
 
@@ -111,13 +127,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             edit: { [weak self] item in self?.openEditor(item) },
             close: { [weak self] in self?.hidePanel() },
             settings: { [weak self] in self?.openSettings() },
-            archive: { [weak self] in self?.openArchive() },
+            help: { [weak self] in self?.openSettings(tab: .help) },
+            archive: { [weak self] in self?.openSettings(tab: .archive) },
             quit: { NSApp.terminate(nil) },
             resize: { [weak self] size in
                 // The window never resizes with its content (that made it twitch);
                 // only the clickable area follows the content.
                 self?.contentSize = size
-            })
+            },
+            undo: { [weak self] in self?.undoTasks(redo: false) },
+            redo: { [weak self] in self?.undoTasks(redo: true) })
         let hosting = NSHostingView(rootView: PanelView(store: store, state: state, actions: actions))
         hosting.sizingOptions = []
 
@@ -180,6 +199,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func hidePanel() {
         panelShown = false
         state.hovering = false
+        hoverLeftAt = nil
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.15
             panel.animator().alphaValue = 0
@@ -235,9 +255,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
             let slop = PanelMetrics.hoverSlop
             let inside = debug.forceHover || state.keyboardActive || content.insetBy(dx: -slop, dy: -slop).contains(point)
-            if inside != state.hovering {
-                withAnimation(.snappy(duration: 0.22)) { state.hovering = inside }
+            // Hover starts at once but ends only after the pointer has stayed out for a
+            // moment, so slipping just past the edge doesn't collapse the rows under it.
+            if inside { hoverLeftAt = nil } else if state.hovering, hoverLeftAt == nil { hoverLeftAt = Date() }
+            let hovering = inside || (hoverLeftAt.map { Date().timeIntervalSince($0) < PanelMetrics.hoverGrace } ?? false)
+            if hovering != state.hovering {
+                withAnimation(.snappy(duration: 0.22)) { state.hovering = hovering }
+                if debug.logHover { print("hover", hovering, String(format: "%.2f", Date().timeIntervalSince(launchedAt))); fflush(stdout) }
             }
+            if !hovering { hoverLeftAt = nil }
             // SwiftUI global space for the hosting view: origin top-left of the window.
             var pointer: CGPoint?
             if overContent {
@@ -247,7 +273,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             // Applied a moment after launch, like a real pointer arriving after the panel opened.
             if let forced = debug.pointer, Date().timeIntervalSince(launchedAt) > 0.8 { pointer = forced }
             if pointer != state.pointer { state.pointer = pointer }
-        } else if let screen = homeScreen {
+        } else if hotCornerEnabled, let screen = homeScreen {
             let frame = screen.frame
             if point.x >= frame.maxX - 2 && point.y >= frame.maxY - 2 { showPanel() }
         }
@@ -256,22 +282,66 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     // MARK: Keyboard (⌥⌘T)
 
     private func startKeyboard() {
-        hotKey = HotKey(keyCode: kVK_ANSI_T, modifiers: cmdKey | optionKey) { [weak self] in
-            self?.toggleKeyboard()
-        }
-        if hotKey == nil { NSLog("TaskPanel: could not register ⌥⌘T") }
+        if !registerHotKey() { NSLog("TaskPanel: could not register \(shortcut?.display ?? "")") }
         // A local monitor sees keys before the menu's key equivalents (⌘W) and before
         // SwiftUI's own Tab handling.
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             nonisolated(unsafe) let event = event
             return MainActor.assumeIsolated {
-                guard let self, self.state.keyboardActive, event.window === self.panel else { return event }
+                guard let self else { return event }
+                // Esc closes the settings window from anywhere in it (SwiftUI's exit command
+                // only fires when a control has focus), except while recording a shortcut,
+                // where Esc cancels the recording.
+                if let settings = self.settingsWindow, event.window === settings, !self.recordingShortcut,
+                   Int(event.keyCode) == kVK_Escape,
+                   event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {
+                    settings.close()
+                    return nil
+                }
+                guard self.state.keyboardActive, event.window === self.panel else { return event }
                 return self.handlePanelKey(event) ? nil : event
             }
         }
     }
 
-    /// ⌥⌘T: opens the panel if needed and gives it the keyboard; pressed again, gives it back.
+    /// (Re)registers the saved global shortcut; false if the system refused it.
+    @discardableResult
+    private func registerHotKey() -> Bool {
+        hotKey?.unregister()
+        hotKey = nil
+        guard let shortcut else { return true }
+        hotKey = HotKey(keyCode: shortcut.keyCode, modifiers: shortcut.modifiers) { [weak self] in
+            self?.toggleKeyboard()
+        }
+        return hotKey != nil
+    }
+
+    /// From the settings window. Returns why the shortcut wasn't taken, or nil.
+    private func applyShortcut(_ new: Shortcut?) -> String? {
+        if let problem = new?.problem { return problem }
+        let old = shortcut
+        shortcut = new
+        if registerHotKey() {
+            ShortcutStore.save(new)
+            return nil
+        }
+        shortcut = old
+        registerHotKey()
+        return L("macOS가 이 조합을 받지 않았어요. 다른 조합을 골라 주세요.")
+    }
+
+    /// The global shortcut is off while the settings window records a new one.
+    private func setRecordingShortcut(_ recording: Bool) {
+        recordingShortcut = recording
+        if recording {
+            hotKey?.unregister()
+            hotKey = nil
+        } else {
+            registerHotKey()
+        }
+    }
+
+    /// The global shortcut: opens the panel if needed and gives it the keyboard; pressed again, gives it back.
     private func toggleKeyboard() {
         if state.keyboardActive {
             endKeyboard(restoreFocus: true)
@@ -331,6 +401,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         case kVK_ANSI_W where command:
             endKeyboard(restoreFocus: true)
             hidePanel()
+        case kVK_ANSI_Z where command:
+            undoTasks(redo: flags.contains(.shift))
         default:
             return false
         }
@@ -420,8 +492,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             },
             onCancel: { [weak self] in self?.editorWindow?.close() },
             onGenerate: { [weak self] in self?.generate(model) },
-            onOpenSettings: { [weak self] in self?.openSettings() })
-        let window = makeWindow(title: item == nil ? "새 작업" : "작업 수정", content: view)
+            onOpenSettings: { [weak self] in self?.openSettings(tab: .ai) })
+        let window = makeWindow(title: item == nil ? L("새 작업") : L("작업 수정"), content: view)
         editorWindow = window
         present(window)
         return model
@@ -431,7 +503,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let title = model.title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else {
             model.needsKey = false
-            model.error = "작업 이름을 입력하세요."
+            model.error = L("작업 이름을 입력하세요.")
             return
         }
         let config = ConfigStore.load()
@@ -455,40 +527,111 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    private func openSettings() {
-        if let settingsWindow {
+    private func openSettings(tab: PreferencesModel.Tab = .general) {
+        store.reloadIfChanged()
+        if let settingsWindow, let preferences {
+            preferences.tab = tab
             present(settingsWindow)
             return
         }
-        let config = ConfigStore.load()
-        let view = SettingsView(
-            apiKey: config.apiKey,
-            modelName: config.model,
-            onSave: { [weak self] config in
-                do {
-                    try ConfigStore.save(config)
-                    self?.settingsWindow?.close()
-                } catch {
-                    NSSound.beep()
-                }
+        let model = PreferencesModel(
+            tab: tab, shortcut: shortcut,
+            onMenuBarIconChange: { [weak self] visible in self?.statusItem?.isVisible = visible },
+            onHotCornerChange: { [weak self] on in self?.hotCornerEnabled = on },
+            onUrgencyChange: { [weak self] rule in self?.store.urgencyRule = rule },
+            onTaskOrderChange: { [weak self] order in
+                withAnimation(.snappy(duration: 0.22)) { self?.store.order = order }
             },
-            onCancel: { [weak self] in self?.settingsWindow?.close() })
-        let window = makeWindow(title: "설정", content: view)
+            applyShortcut: { [weak self] new in self?.applyShortcut(new) },
+            setRecording: { [weak self] recording in self?.setRecordingShortcut(recording) })
+        preferences = model
+        let view = PreferencesView(model: model, store: store, onClose: { [weak self] in self?.settingsWindow?.close() })
+        let window = makeWindow(title: L("설정"), content: view)
         settingsWindow = window
         present(window)
     }
 
-    private func openArchive() {
-        if let archiveWindow {
-            present(archiveWindow)
-            return
-        }
-        store.reloadIfChanged()
-        let view = ArchiveView(store: store, onClose: { [weak self] in self?.archiveWindow?.close() })
-        let window = makeWindow(title: "완료한 작업", content: view)
-        archiveWindow = window
-        present(window)
+    private func showAbout() {
+        let credits = NSMutableAttributedString()
+        let style = NSMutableParagraphStyle()
+        style.alignment = .center
+        let base: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: style,
+        ]
+        credits.append(NSAttributedString(string: L("진행 중인 작업의 현재 단계·D-day·긴급도를 늘 보이게.") + "\n", attributes: base))
+        credits.append(NSAttributedString(string: L("웹페이지"), attributes: base.merging([.link: AppPrefs.website]) { $1 }))
+        credits.append(NSAttributedString(string: "  ·  ", attributes: base))
+        credits.append(NSAttributedString(string: "GitHub", attributes: base.merging([.link: AppPrefs.repository]) { $1 }))
+        NSApp.activate()
+        NSApp.orderFrontStandardAboutPanel(options: [
+            .applicationIcon: AppIcon.image,
+            .applicationName: "TaskPanel",
+            .applicationVersion: AppPrefs.version,
+            .version: "",
+            .credits: credits,
+        ])
     }
+
+    // MARK: Menu bar
+
+    private func buildStatusItem() {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        item.button?.image = AppIcon.menuBarImage
+        item.button?.toolTip = "TaskPanel"
+        let menu = NSMenu()
+        menu.delegate = self
+        menu.autoenablesItems = false
+        item.menu = menu
+        item.isVisible = AppPrefs.showsMenuBarIcon
+        statusItem = item
+    }
+
+    /// Rebuilt on every open, so titles follow the panel and the current shortcut.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard menu === statusItem?.menu else { return }
+        menu.removeAllItems()
+        func add(_ title: String, _ symbol: String, _ action: Selector, key: String = "") {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            item.target = self
+            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            menu.addItem(item)
+        }
+        // Clicking the menu bar icon doesn't take the keyboard either, so the last
+        // change can be undone from here too.
+        if let title = store.undoTitle { add(title, "arrow.uturn.backward", #selector(menuUndoTasks)) }
+        if let title = store.redoTitle { add(title, "arrow.uturn.forward", #selector(menuRedoTasks)) }
+        if store.undoTitle != nil || store.redoTitle != nil { menu.addItem(.separator()) }
+        add(L("새 작업…"), "plus", #selector(menuNewTask))
+        add(panelShown ? L("패널 숨기기") : L("패널 보이기"), panelShown ? "eye.slash" : "eye", #selector(menuTogglePanel))
+        add(L("키보드로 다루기"), "keyboard", #selector(menuKeyboard))
+        if let shortcut, let keyItem = menu.items.last {
+            // Shown for reference, right-aligned like a key equivalent; the global shortcut does the work.
+            let style = NSMutableParagraphStyle()
+            style.tabStops = [NSTextTab(textAlignment: .right, location: 190)]
+            let title = NSMutableAttributedString(string: L("키보드로 다루기") + "\t", attributes: [
+                .font: NSFont.menuFont(ofSize: 0), .paragraphStyle: style,
+            ])
+            title.append(NSAttributedString(string: shortcut.display, attributes: [
+                .font: NSFont.menuFont(ofSize: 0), .foregroundColor: NSColor.tertiaryLabelColor, .paragraphStyle: style,
+            ]))
+            keyItem.attributedTitle = title
+        }
+        add(L("완료한 작업…"), "archivebox", #selector(menuArchive))
+        menu.addItem(.separator())
+        add(L("설정…"), "gearshape", #selector(openSettingsAction), key: ",")
+        add(L("도움말"), "questionmark.circle", #selector(menuHelp))
+        add(L("TaskPanel 정보"), "info.circle", #selector(menuAbout))
+        menu.addItem(.separator())
+        add(L("TaskPanel 종료"), "power", #selector(NSApplication.terminate(_:)), key: "q")
+        menu.items.last?.target = NSApp
+    }
+
+    @objc private func menuNewTask() { openEditor(nil) }
+    @objc private func menuTogglePanel() { panelShown ? hidePanel() : showPanel() }
+    @objc private func menuKeyboard() { if !state.keyboardActive { toggleKeyboard() } }
+    @objc private func menuArchive() { openSettings(tab: .archive) }
+    @objc private func menuHelp() { openSettings(tab: .help) }
+    @objc private func menuAbout() { showAbout() }
 
     /// Titled for a real key window, shadow and rounded corners, but with the title bar
     /// and traffic lights hidden so the translucent SwiftUI sheet fills the whole window.
@@ -583,12 +726,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 return
             }
         }
-        if window === settingsWindow { settingsWindow = nil }
-        if window === archiveWindow { archiveWindow = nil }
-        if editorWindow == nil && settingsWindow == nil && archiveWindow == nil { NSApp.deactivate() }
+        if window === settingsWindow {
+            settingsWindow = nil
+            preferences = nil
+        }
+        if editorWindow == nil && settingsWindow == nil { NSApp.deactivate() }
     }
 
     @objc private func openSettingsAction() { openSettings() }
+
+    // MARK: Undo
+
+    /// ⌘Z: text undo while typing in a field (the editor, the API key), else the last
+    /// change to tasks. Sent here directly: AppKit's own undo: route doesn't reach a
+    /// window of this accessory app, so nothing would happen.
+    @objc private func undoAction(_ sender: Any?) { menuUndo(redo: false) }
+    @objc private func redoAction(_ sender: Any?) { menuUndo(redo: true) }
+
+    private func menuUndo(redo: Bool) {
+        if let text = NSApp.keyWindow?.firstResponder as? NSTextView, let manager = text.undoManager,
+           redo ? manager.canRedo : manager.canUndo {
+            redo ? manager.redo() : manager.undo()
+            return
+        }
+        // Task history only where tasks are shown: the panel and settings (archive).
+        guard let window = NSApp.keyWindow, window === panel || window === settingsWindow else { return }
+        undoTasks(redo: redo)
+    }
+
+    @objc private func menuUndoTasks() { undoTasks(redo: false) }
+    @objc private func menuRedoTasks() { undoTasks(redo: true) }
+
+    /// Steps the task history (keyboard mode, the panel's and the menu bar's menus).
+    private func undoTasks(redo: Bool) {
+        if !(redo ? store.redo() : store.undo()) { NSSound.beep() }
+        if let cursor = state.cursor, !cursorStops.contains(cursor) {
+            setCursor(store.items.first.map { .task($0.id) })
+        }
+    }
+
+    /// SwiftUI redraws itself; the AppKit menus and window titles are rebuilt here.
+    @objc private func languageChanged() {
+        buildMenu()
+        settingsWindow?.title = L("설정")
+    }
 
     // MARK: Menu (key equivalents only; the app shows no menu bar of its own)
 
@@ -597,23 +778,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         let appItem = NSMenuItem()
         let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "설정…", action: #selector(openSettingsAction), keyEquivalent: ",")
+        appMenu.addItem(withTitle: L("설정…"), action: #selector(openSettingsAction), keyEquivalent: ",")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "창 닫기", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
-        appMenu.addItem(withTitle: "TaskPanel 종료", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: L("창 닫기"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        appMenu.addItem(withTitle: L("TaskPanel 종료"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
         main.addItem(appItem)
 
         let editItem = NSMenuItem()
-        let edit = NSMenu(title: "편집")
-        edit.addItem(withTitle: "실행 취소", action: Selector(("undo:")), keyEquivalent: "z")
-        let redo = edit.addItem(withTitle: "실행 복귀", action: Selector(("redo:")), keyEquivalent: "z")
-        redo.keyEquivalentModifierMask = [.command, .shift]
+        let edit = NSMenu(title: L("편집"))
+        edit.addItem(withTitle: L("실행 취소"), action: #selector(undoAction(_:)), keyEquivalent: "z").target = self
+        // Uppercase means ⇧: "z" with a ⇧ mask doesn't match the "Z" a real ⌘⇧Z reports.
+        edit.addItem(withTitle: L("실행 복귀"), action: #selector(redoAction(_:)), keyEquivalent: "Z").target = self
         edit.addItem(.separator())
-        edit.addItem(withTitle: "오려두기", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        edit.addItem(withTitle: "복사하기", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        edit.addItem(withTitle: "붙여넣기", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        edit.addItem(withTitle: "전체 선택", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        edit.addItem(withTitle: L("오려두기"), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: L("복사하기"), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: L("붙여넣기"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: L("전체 선택"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         editItem.submenu = edit
         main.addItem(editItem)
 
@@ -623,6 +804,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     // MARK: Debug hooks (screenshots and manual checks)
 
     private func applyDebugOptions() {
+        // TASKPANEL_DEBUG_ESC=1 (with TASKPANEL_DEBUG_EDITOR=settings): press Esc in the
+        // settings window through the event queue and print whether it closed.
+        if ProcessInfo.processInfo.environment["TASKPANEL_DEBUG_ESC"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+                guard let window = self?.settingsWindow else { print("no settings window"); return }
+                print("settings visible before Esc:", window.isVisible)
+                let esc = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                           windowNumber: window.windowNumber, context: nil, characters: "\u{1b}",
+                                           charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: UInt16(kVK_Escape))!
+                NSApp.postEvent(esc, atStart: false)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                    print("settings visible after Esc:", window.isVisible)
+                    NSApp.terminate(nil)
+                }
+            }
+        }
+        // TASKPANEL_DEBUG_SWITCH_LANG=<code>: switch the language while running, before the
+        // snapshot, to see every window redraw without a restart.
+        if let tag = ProcessInfo.processInfo.environment["TASKPANEL_DEBUG_SWITCH_LANG"], let language = Language(tag: tag) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { L10n.switchTo(language) }
+        }
         if let index = debug.expandIndex, store.items.indices.contains(index) {
             state.expanded = store.items[index].id
         }
@@ -644,10 +846,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 }
             }
         case "settings": openSettings()
-        case "archive": openArchive()
+        case "settings-shortcuts": openSettings(tab: .shortcuts)
+        case "settings-ai": openSettings(tab: .ai)
+        case "help": openSettings(tab: .help)
+        case "archive": openSettings(tab: .archive)
         case let value?:
             if let index = Int(value), store.items.indices.contains(index) { openEditor(store.items[index]) }
         case nil: break
+        }
+        // TASKPANEL_DEBUG_UNDO=1 (with TASKPANEL_DEBUG_EDITOR=archive): delete, ⌘Z, ⌘⇧Z through the menu.
+        if ProcessInfo.processInfo.environment["TASKPANEL_DEBUG_UNDO"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+                guard let self, let first = self.store.archive.first else { return }
+                print("key window is settings:", NSApp.keyWindow === self.settingsWindow, "isActive:", NSApp.isActive)
+                print("window undoManager is store's:", self.settingsWindow?.undoManager === self.store.undoManager)
+                self.store.deleteArchived(first.id)
+                print("after delete:", self.store.archive.count, "| undo title:", self.store.undoTitle ?? "nil")
+                let z = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+                                         windowNumber: self.settingsWindow?.windowNumber ?? 0, context: nil,
+                                         characters: "z", charactersIgnoringModifiers: "z", isARepeat: false, keyCode: 6)!
+                let target = NSApp.target(forAction: Selector(("undo:")))
+                print("undo: target:", target.map { String(describing: type(of: $0)) } ?? "nil",
+                      "firstResponder:", self.settingsWindow?.firstResponder.map { String(describing: type(of: $0)) } ?? "nil")
+                print("menu handled:", NSApp.mainMenu?.performKeyEquivalent(with: z) ?? false)
+                print("canUndo after menu:", self.store.undoManager.canUndo)
+                print("after ⌘Z:", self.store.archive.count, "| redo title:", self.store.redoTitle ?? "nil")
+                let shiftZ = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command, .shift], timestamp: 0,
+                                              windowNumber: self.settingsWindow?.windowNumber ?? 0, context: nil,
+                                              characters: "Z", charactersIgnoringModifiers: "Z", isARepeat: false, keyCode: 6)!
+                _ = NSApp.mainMenu?.performKeyEquivalent(with: shiftZ)
+                print("after ⌘⇧Z:", self.store.archive.count, "| undo title:", self.store.undoTitle ?? "nil")
+                NSApp.terminate(nil)
+            }
         }
         if let keys = debug.keys {
             // Keyboard mode without activating the app, then the keys through the same handler.
@@ -677,7 +907,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 Self.snapshot(self.panel, to: dir + "/panel.png", topHeight: ceil(self.contentSize.height))
                 if let editor = self.editorWindow { Self.snapshot(editor, to: dir + "/editor.png") }
                 if let settings = self.settingsWindow { Self.snapshot(settings, to: dir + "/settings.png") }
-                if let archive = self.archiveWindow { Self.snapshot(archive, to: dir + "/archive.png") }
+                for (name, image) in [("icon", AppIcon.image), ("menubar", AppIcon.menuBarImage)] {
+                    if let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) {
+                        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir + "/\(name).png"))
+                    }
+                }
                 NSApp.terminate(nil)
             }
         }
@@ -687,6 +921,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let table: [String: (Int, NSEvent.ModifierFlags)] = [
             "tab": (kVK_Tab, []), "shift-tab": (kVK_Tab, .shift), "down": (kVK_DownArrow, []),
             "up": (kVK_UpArrow, []), "return": (kVK_Return, []), "cmd-return": (kVK_Return, .command),
+            "cmd-z": (kVK_ANSI_Z, .command), "cmd-shift-z": (kVK_ANSI_Z, [.command, .shift]),
         ]
         guard let (code, flags) = table[name] else { return nil }
         return NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
@@ -732,6 +967,8 @@ struct DebugOptions {
     let pointer: CGPoint?
     /// TASKPANEL_DEBUG_KEYS="tab,tab,return,…" runs keys through keyboard mode (no focus taken).
     let keys: [String]?
+    /// TASKPANEL_DEBUG_HOVERLOG=1 prints each hover change with seconds since launch.
+    let logHover: Bool
 
     init(environment: [String: String] = ProcessInfo.processInfo.environment) {
         forceHover = environment["TASKPANEL_DEBUG_HOVER"] == "1"
@@ -741,5 +978,6 @@ struct DebugOptions {
         let xy = (environment["TASKPANEL_DEBUG_POINTER"] ?? "").split(separator: ",").compactMap { Double($0) }
         pointer = xy.count == 2 ? CGPoint(x: xy[0], y: xy[1]) : nil
         keys = environment["TASKPANEL_DEBUG_KEYS"].map { $0.split(separator: ",").map(String.init) }
+        logHover = environment["TASKPANEL_DEBUG_HOVERLOG"] == "1"
     }
 }

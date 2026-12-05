@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TaskPanel – das Aufgaben-Panel oben rechts auf dem Bildschirm</title>
+<meta name="description" content="Ein schwebendes macOS-Panel, das aktuellen Schritt, D-day und Dringlichkeit Ihrer laufenden Aufgaben ständig im Blick hält.">
+<link rel="alternate" hreflang="en" href="https://wndgur2.github.io/task-panel/">
+<link rel="alternate" hreflang="ko" href="https://wndgur2.github.io/task-panel/ko/">
+<link rel="alternate" hreflang="ja" href="https://wndgur2.github.io/task-panel/ja/">
+<link rel="alternate" hreflang="zh-Hans" href="https://wndgur2.github.io/task-panel/zh-Hans/">
+<link rel="alternate" hreflang="zh-Hant" href="https://wndgur2.github.io/task-panel/zh-Hant/">
+<link rel="alternate" hreflang="es" href="https://wndgur2.github.io/task-panel/es/">
+<link rel="alternate" hreflang="fr" href="https://wndgur2.github.io/task-panel/fr/">
+<link rel="alternate" hreflang="de" href="https://wndgur2.github.io/task-panel/de/">
+<link rel="alternate" hreflang="x-default" href="https://wndgur2.github.io/task-panel/">
+<style>
+  :root {
+    --bg: #f6f6f4;
+    --fg: #1d1d1f;
+    --muted: #6e6e73;
+    --line: rgba(0, 0, 0, 0.08);
+    --card: #ffffff;
+    --key: rgba(0, 0, 0, 0.06);
+    --accent: #2f6fde;
+    --green: #63a833;
+    --yellow: #efa329;
+    --red: #e54d4a;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161617;
+      --fg: #f2f2f2;
+      --muted: #9a9aa0;
+      --line: rgba(255, 255, 255, 0.1);
+      --card: #1f1f21;
+      --key: rgba(255, 255, 255, 0.09);
+      --accent: #5b93f0;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font: 16px/1.65 -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    hyphens: auto;
+  }
+  main { max-width: 920px; margin: 0 auto; padding: 0 24px 96px; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+
+
+  nav.langs { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 14px; padding: 18px 0 0; font-size: 13px; }
+  nav.langs a { color: var(--muted); }
+  nav.langs a[aria-current="page"] { color: var(--fg); font-weight: 600; }
+
+  header.hero {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 48px;
+    align-items: center;
+    padding: 64px 0 72px;
+  }
+  .eyebrow { font-size: 13px; color: var(--muted); letter-spacing: 0.02em; margin: 0 0 12px; }
+  h1 { font-size: 44px; line-height: 1.15; letter-spacing: -0.02em; margin: 0 0 18px; font-weight: 700; }
+  .lede { font-size: 18px; color: var(--muted); margin: 0 0 28px; max-width: 30em; }
+  .actions { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+  .button {
+    display: inline-block; padding: 10px 18px; border-radius: 9px;
+    background: var(--fg); color: var(--bg); font-weight: 600; font-size: 15px;
+  }
+  .button:hover { text-decoration: none; opacity: 0.88; }
+  .button.secondary { background: var(--key); color: var(--fg); }
+  .meta { font-size: 13px; color: var(--muted); margin-top: 14px; }
+  .shot {
+    display: block; border-radius: 14px;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.08), 0 18px 48px rgba(0,0,0,0.16);
+  }
+  .hero .shot { width: 232px; }
+
+  section { padding: 56px 0; border-top: 1px solid var(--line); }
+  h2 { font-size: 26px; letter-spacing: -0.01em; margin: 0 0 8px; }
+  .sub { color: var(--muted); margin: 0 0 32px; }
+
+  .features { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 16px; }
+  .feature { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 20px 22px; }
+  .feature h3 { font-size: 16px; margin: 0 0 6px; }
+  .feature p { margin: 0; color: var(--muted); font-size: 15px; }
+
+  .urgency { display: flex; gap: 22px; flex-wrap: wrap; margin-top: 20px; font-size: 15px; }
+  .urgency span { display: inline-flex; align-items: center; gap: 8px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+
+  .split { display: grid; grid-template-columns: 1fr auto; gap: 48px; align-items: start; }
+  table { border-collapse: collapse; width: 100%; font-size: 15px; }
+  td { padding: 10px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+  td:first-child { width: 11.5em; padding-right: 16px; white-space: nowrap; }
+  kbd {
+    font: 13px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+    background: var(--key); border-radius: 5px; padding: 3px 6px;
+  }
+  .note { font-size: 14px; color: var(--muted); margin-top: 18px; }
+
+  ol.steps { padding-left: 1.2em; margin: 0; }
+  ol.steps li { margin: 0 0 12px; }
+  pre {
+    background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+    padding: 14px 16px; overflow-x: auto; margin: 10px 0 0;
+    font: 13.5px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  code { font: 0.9em ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+  footer { border-top: 1px solid var(--line); padding-top: 28px; color: var(--muted); font-size: 14px; }
+
+  @media (max-width: 760px) {
+    header.hero, .split { grid-template-columns: 1fr; gap: 36px; }
+    header.hero { padding-top: 40px; }
+    h1 { font-size: 34px; }
+    .hero .shot { margin: 0 auto; }
+    .split .shot { width: 232px; margin: 0 auto; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <nav class="langs" aria-label="Sprache">
+    <a href="../" hreflang="en" lang="en">English</a>
+    <a href="../ko/" hreflang="ko" lang="ko">한국어</a>
+    <a href="../ja/" hreflang="ja" lang="ja">日本語</a>
+    <a href="../zh-Hans/" hreflang="zh-Hans" lang="zh-Hans">简体中文</a>
+    <a href="../zh-Hant/" hreflang="zh-Hant" lang="zh-Hant">繁體中文</a>
+    <a href="../es/" hreflang="es" lang="es">Español</a>
+    <a href="../fr/" hreflang="fr" lang="fr">Français</a>
+    <a href="../de/" hreflang="de" lang="de" aria-current="page">Deutsch</a>
+  </nav>
+  <header class="hero">
+    <div>
+      <p class="eyebrow">Schwebendes Aufgaben-Panel für macOS</p>
+      <h1>Welcher Schritt gerade dran ist –<br>immer im Blick.</h1>
+      <p class="lede">TaskPanel ist ein kleines Aufgaben-Panel, das oben rechts auf dem Bildschirm schwebt. Es zeigt aktuellen Schritt, D-day und Dringlichkeit Ihrer großen laufenden Aufgaben auf einen Blick, damit Sie sofort wissen, was als Nächstes fertig werden muss.</p>
+      <div class="actions">
+        <a class="button" href="https://github.com/wndgur2/task-panel/releases/latest">Herunterladen</a>
+        <a class="button secondary" href="https://github.com/wndgur2/task-panel">GitHub</a>
+      </div>
+      <p class="meta">v0.1.0 · macOS 15 oder neuer · Apple Silicon</p>
+    </div>
+    <img class="shot" src="../img/panel.png" width="232" alt="Das TaskPanel-Panel mit vier Aufgaben. Die Aufgabe zum Refactoring des Zahlungsmoduls ist aufgeklappt und zeigt ihre Schritte.">
+  </header>
+
+  <section>
+    <h2>Unauffällig da, deutlich, wenn Sie es brauchen</h2>
+    <p class="sub">Normalerweise schwebt es halbtransparent und wird deckend, sobald Sie den Zeiger darauf bewegen.</p>
+    <div class="features">
+      <div class="feature">
+        <h3>Aufgaben und Schritte</h3>
+        <p>Teilen Sie eine Aufgabe in Schritte mit geschätzten Stunden auf. Die Zeile zeigt nur den aktuellen Schritt, aufgeklappt sehen Sie alle. Schritte sind optional.</p>
+      </div>
+      <div class="feature">
+        <h3>Dringlichkeit</h3>
+        <p>Offene Schrittstunden geteilt durch die Werktage bis zur Fälligkeit ergeben die Stunden pro Tag – und daraus die Farbe. Die Schwellen ändern Sie in den Einstellungen.</p>
+      </div>
+      <div class="feature">
+        <h3>Erledigen und Archiv</h3>
+        <p>Zeigen Sie auf einen Schritt oder eine Aufgabe, erscheint die Taste „Erledigen“. Erledigte Aufgaben sammeln sich im Tab „Erledigt“ der Einstellungen, wo Sie sie wieder öffnen oder löschen können.</p>
+      </div>
+      <div class="feature">
+        <h3>KI-Entwurf (optional)</h3>
+        <p>Mit einem OpenAI-API-Schlüssel entwirft TaskPanel aus dem Aufgabennamen Schritte und Stunden und schlägt beim Titel und bei der Beschreibung Text vor.</p>
+      </div>
+      <div class="feature">
+        <h3>CLI</h3>
+        <p>Das App-Binary ist zugleich die <code>taskpanel</code>-CLI. Änderungen aus dem Terminal oder einem Chat-Tool erscheinen innerhalb einer Sekunde im Panel.</p>
+      </div>
+      <div class="feature">
+        <h3>Menüleiste und Einstellungen</h3>
+        <p>Die Einstellungen öffnen Sie über das Symbol in der Menüleiste oder das Zahnrad im Panel. Dort legen Sie die Reihenfolge (standardmäßig automatisch nach D-day oder manuell), die Panel-Deckkraft, die Dringlichkeitsschwellen und den globalen Kurzbefehl fest und kopieren den Skill für Agenten.</p>
+      </div>
+      <div class="feature">
+        <h3>8 Sprachen</h3>
+        <p>한국어, English, 日本語, 简体中文, 繁體中文, Español, Français, Deutsch. Standardmäßig gilt die macOS-Sprache; ändern lässt sie sich unter Einstellungen → Allgemein.</p>
+      </div>
+      <div class="feature">
+        <h3>Lokal gespeichert</h3>
+        <p>Alle Aufgaben liegen nur in JSON-Dateien auf Ihrem Mac. Kein Konto, kein Server.</p>
+      </div>
+    </div>
+    <div class="urgency" aria-label="Dringlichkeitsfarben">
+      <span><i class="dot" style="background: var(--green)"></i>Bis 2 h pro Tag</span>
+      <span><i class="dot" style="background: var(--yellow)"></i>Bis 4 h pro Tag</span>
+      <span><i class="dot" style="background: var(--red)"></i>Darüber oder überfällig</span>
+    </div>
+  </section>
+
+  <section>
+    <div class="split">
+      <div>
+        <h2>Ganz ohne Maus</h2>
+        <p class="sub">Springen Sie aus jeder App mit <kbd>⌥⌘T</kbd> ins Panel, erledigen Sie Schritte und kehren Sie mit <kbd>Esc</kbd> zu Ihrer Arbeit zurück.</p>
+        <table>
+          <tr><td><kbd>⌥⌘T</kbd></td><td>Panel öffnen + Tastaturfokus. Erneut drücken führt zurück zur vorherigen App (in den Einstellungen änderbar)</td></tr>
+          <tr><td><kbd>Tab</kbd> <kbd>↓</kbd> / <kbd>⇧Tab</kbd> <kbd>↑</kbd></td><td>Aufgabe → ihre Schritte → nächste Aufgabe</td></tr>
+          <tr><td><kbd>Return</kbd></td><td>Fokussierte Aufgabe bearbeiten</td></tr>
+          <tr><td><kbd>⌘Return</kbd></td><td>Fokussierte Aufgabe bzw. fokussierten Schritt erledigen</td></tr>
+          <tr><td><kbd>⌘N</kbd></td><td>Neue Aufgabe</td></tr>
+          <tr><td><kbd>Esc</kbd></td><td>Zurück zur vorherigen App</td></tr>
+          <tr><td><kbd>⌘W</kbd></td><td>Panel schließen</td></tr>
+          <tr><td><kbd>⌘Z</kbd> / <kbd>⌘⇧Z</kbd></td><td>Widerrufen / Wiederholen</td></tr>
+        </table>
+        <p class="note">Auch im Aufgabenfenster wechseln Sie mit Tab zwischen Feldern und Tasten. Das Fälligkeitsdatum ändern die Pfeiltasten um einen Tag oder eine Woche, mit <kbd>⇧</kbd> um einen Monat.</p>
+      </div>
+      <img class="shot" src="../img/keyboard.png" width="232" alt="Panel mit Tastaturfokus auf dem Schritt „Beispielcode erneuern“.">
+    </div>
+  </section>
+
+  <section>
+    <h2>Aufgaben anlegen und bearbeiten</h2>
+    <p class="sub">Name, Fälligkeit, Beschreibung und Schritte in einem Fenster. Ändern Sie die Stunden eines Schritts, wird die Dringlichkeit sofort neu berechnet.</p>
+    <img class="shot" src="../img/editor.png" width="460" style="max-width: 100%; height: auto" alt="Das Fenster „Aufgabe bearbeiten“ mit Name, Fälligkeit, Beschreibung, drei Schritten und einer Zusammenfassung der verbleibenden Stunden.">
+  </section>
+
+  <section id="install">
+    <h2>Installation</h2>
+    <p class="sub">macOS 15 oder neuer, Apple Silicon.</p>
+    <ol class="steps">
+      <li>Laden Sie <code>TaskPanel-v0.1.0.zip</code> aus dem <a href="https://github.com/wndgur2/task-panel/releases/latest">neuesten Release</a> herunter und entpacken Sie es.</li>
+      <li>Verschieben Sie <code>TaskPanel.app</code> nach <code>~/Applications</code>.</li>
+      <li>Die App ist nicht notarisiert. Entfernen Sie vor dem ersten Öffnen einmalig das Quarantäne-Attribut:
+        <pre>xattr -dr com.apple.quarantine ~/Applications/TaskPanel.app</pre>
+      </li>
+      <li>Öffnen Sie die App. Es erscheint nur das Panel, ohne Symbol im Dock. Ein geschlossenes Panel öffnet sich wieder, wenn Sie den Zeiger in die obere rechte Bildschirmecke bewegen.</li>
+    </ol>
+    <p class="note">Zum Bauen aus dem Quellcode genügt <code>./build.sh install</code> (kein Xcode nötig). Details finden Sie in der <a href="https://github.com/wndgur2/task-panel/blob/main/README.de.md">README</a>.</p>
+  </section>
+
+  <footer>
+    TaskPanel v0.1.0 · <a href="https://github.com/wndgur2/task-panel">github.com/wndgur2/task-panel</a>
+  </footer>
+</main>
+</body>
+</html>

@@ -205,17 +205,13 @@ struct EditorView: View {
     @State private var confirmDelete = false
     @State private var hoveredStep: UUID?
 
-    private static let dateFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "ko_KR")
-        f.dateFormat = "M월 d일 (E)"
-        return f
-    }()
+    /// "12월 11일 (금)", "Fri, Dec 11", "12月11日(金)"…: the language's own short form.
+    private static var dateFormatter: DateFormatter { Fmt.localDate("MMMdE") }
 
     var body: some View {
         SheetContainer(width: 460) {
             VStack(alignment: .leading, spacing: 0) {
-                SheetHeader(title: model.isEditing ? "작업 수정" : "새 작업", onClose: onCancel)
+                SheetHeader(title: model.isEditing ? L("작업 수정") : L("새 작업"), onClose: onCancel)
                 details
                 stepsSection
                 footer
@@ -278,7 +274,7 @@ struct EditorView: View {
                         .font(.system(size: 16, weight: .medium))
                         .lineLimit(1)
                 }
-                TextField("", text: $model.title, prompt: Text("작업 이름"))
+                TextField("", text: $model.title, prompt: Text(L("작업 이름")))
                     .textFieldStyle(.plain)
                     .font(.system(size: 16, weight: .medium))
                     .focused($focus, equals: .title)
@@ -303,7 +299,7 @@ struct EditorView: View {
                     if showGhost(.note) {
                         ghostText(model.note, auto.visible(.note, after: model.note))
                     } else if model.note.isEmpty {
-                        Text("설명").foregroundStyle(.tertiary)
+                        Text(L("설명")).foregroundStyle(.tertiary)
                     }
                 }
                 .font(.system(size: 12.5))
@@ -335,7 +331,7 @@ struct EditorView: View {
                         .foregroundStyle(.red)
                         .fixedSize(horizontal: false, vertical: true)
                     if model.needsKey {
-                        Button("설정 열기", action: onOpenSettings)
+                        Button(L("설정 열기"), action: onOpenSettings)
                             .buttonStyle(.plain)
                             .font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(Color.accentColor)
@@ -407,7 +403,7 @@ struct EditorView: View {
                 .background { calendarKeys }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("마감일")
+        .accessibilityLabel(L("마감일"))
         .accessibilityAddTraits(.isButton)
     }
 
@@ -532,7 +528,7 @@ struct EditorView: View {
     private var stepsSection: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
-                SectionLabel("단계")
+                SectionLabel(L("단계"))
                 Spacer()
                 // Optional: steps can be typed in by hand, or drafted by AI here.
                 if showsGenerate {
@@ -543,7 +539,7 @@ struct EditorView: View {
                             } else {
                                 Image(systemName: "sparkles")
                             }
-                            Text(model.generating ? "초안 만드는 중…" : model.steps.isEmpty ? "AI 초안" : "AI 초안 다시")
+                            Text(model.generating ? L("초안 만드는 중…") : model.steps.isEmpty ? L("AI 초안") : L("AI 초안 다시"))
                         }
                     }
                     .buttonStyle(PillButtonStyle(kind: .quiet, size: .small))
@@ -563,7 +559,7 @@ struct EditorView: View {
             Button {
                 focus = .step(model.addStep())
             } label: {
-                Label("단계 추가", systemImage: "plus")
+                Label(L("단계 추가"), systemImage: "plus")
                     .font(.system(size: 12))
             }
             .buttonStyle(PillButtonStyle(kind: .quiet))
@@ -603,7 +599,7 @@ struct EditorView: View {
                 .font(.system(size: 11).monospacedDigit())
                 .foregroundStyle(.tertiary)
                 .frame(width: 14, alignment: .trailing)
-            TextField("", text: step.title, prompt: Text("단계 이름"))
+            TextField("", text: step.title, prompt: Text(L("단계 이름")))
                 .textFieldStyle(.plain)
                 .focused($focus, equals: .step(stepID))
                 .onSubmit { focus = .step(model.addStep(after: stepID)) }
@@ -615,7 +611,7 @@ struct EditorView: View {
                 .frame(width: 34)
                 .focused($focus, equals: .hours(stepID))
                 .onKeyPress(keys: Self.tabKeys) { tab($0, from: .hours(stepID)) }
-            Text("h")
+            Text(L("h"))
                 .foregroundStyle(.secondary)
             Button {
                 model.steps.removeAll { $0.id == stepID }
@@ -629,7 +625,7 @@ struct EditorView: View {
             .buttonStyle(.plain)
             .opacity(hoveredStep == stepID ? 1 : 0)
             .allowsHitTesting(hoveredStep == stepID)
-            .help("단계 삭제")
+            .help(L("단계 삭제"))
         }
         .padding(.horizontal, 9)
         .padding(.vertical, 6)
@@ -649,22 +645,22 @@ struct EditorView: View {
     private var footer: some View {
         HStack(spacing: 6) {
             if model.isEditing {
-                Button("삭제", role: .destructive) { confirmDelete = true }
+                Button(L("삭제"), role: .destructive) { confirmDelete = true }
                     .buttonStyle(PillButtonStyle(kind: .destructive))
                     .padding(.leading, -13)
-                    .confirmationDialog("이 작업을 삭제할까요?", isPresented: $confirmDelete) {
-                        Button("삭제", role: .destructive, action: onDelete)
+                    .confirmationDialog(L("이 작업을 삭제할까요?"), isPresented: $confirmDelete) {
+                        Button(L("삭제"), role: .destructive, action: onDelete)
                     } message: {
-                        Text("단계와 진행 상황이 모두 사라져요.")
+                        Text(L("단계와 진행 상황이 모두 사라져요."))
                     }
             }
             Spacer()
-            Button("취소", action: onCancel)
+            Button(L("취소"), action: onCancel)
                 .buttonStyle(PillButtonStyle(kind: .secondary))
                 .modifier(focusStop(.cancel, action: onCancel))
                 // Esc first dismisses a suggestion; with none showing it cancels.
                 .keyboardShortcut(auto.isShowingAny ? nil : .cancelAction)
-            Button(model.isEditing ? "저장" : "추가", action: save)
+            Button(model.isEditing ? L("저장") : L("추가"), action: save)
                 .buttonStyle(PillButtonStyle(kind: .primary))
                 .modifier(focusStop(.save, action: save))
                 .keyboardShortcut(.return, modifiers: .command)
@@ -678,7 +674,7 @@ struct EditorView: View {
         let title = model.title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else {
             model.needsKey = false
-            model.error = "작업 이름을 입력하세요."
+            model.error = L("작업 이름을 입력하세요.")
             focus = .title
             return
         }
@@ -692,126 +688,5 @@ struct EditorView: View {
             .filter { !$0.title.isEmpty }
         // Steps are optional: a task without them is tracked by its due date alone.
         onSave(WorkItem(id: model.id ?? UUID(), title: title, due: model.due, note: model.note, steps: steps))
-    }
-}
-
-struct SettingsView: View {
-    @State var apiKey: String
-    @State var modelName: String
-    let onSave: (Config) -> Void
-    let onCancel: () -> Void
-
-    @FocusState private var keyFocused: Bool
-    @State private var models: [String] = OpenAI.fallbackModels
-    @State private var loadingModels = false
-    @State private var modelError: String?
-
-    /// Keeps a model saved earlier selectable even when the list doesn't include it.
-    private var choices: [String] {
-        models.contains(modelName) ? models : [modelName] + models
-    }
-
-    var body: some View {
-        SheetContainer(width: 360) {
-            VStack(alignment: .leading, spacing: 0) {
-                SheetHeader(title: "설정", onClose: onCancel)
-                VStack(alignment: .leading, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 5) {
-                        SectionLabel("OpenAI API 키")
-                        SecureField("", text: $apiKey, prompt: Text("sk-…"))
-                            .textFieldStyle(.plain)
-                            .focused($keyFocused)
-                            .softField(focused: keyFocused)
-                    }
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack(spacing: 6) {
-                            SectionLabel("모델")
-                            if loadingModels {
-                                ProgressView().controlSize(.mini)
-                            }
-                            Spacer()
-                        }
-                        Menu {
-                            ForEach(choices, id: \.self) { name in
-                                Button {
-                                    modelName = name
-                                } label: {
-                                    if name == modelName {
-                                        Label(name, systemImage: "checkmark")
-                                    } else {
-                                        Text(name)
-                                    }
-                                }
-                            }
-                        } label: {
-                            HStack {
-                                Text(modelName)
-                                Spacer()
-                                Image(systemName: "chevron.up.chevron.down")
-                                    .font(.system(size: 9, weight: .semibold))
-                                    .foregroundStyle(.secondary)
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .menuStyle(.button)
-                        .buttonStyle(.plain)
-                        .menuIndicator(.hidden)
-                        .softField()
-                        if let modelError {
-                            Text(modelError)
-                                .font(.system(size: 11))
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                }
-                .padding(.horizontal, 18)
-                .padding(.top, 6)
-                HStack(spacing: 6) {
-                    Spacer()
-                    Button("취소", action: onCancel)
-                        .buttonStyle(PillButtonStyle(kind: .secondary))
-                        .keyboardShortcut(.cancelAction)
-                    Button("저장") {
-                        onSave(Config(apiKey: apiKey.trimmingCharacters(in: .whitespacesAndNewlines), model: modelName))
-                    }
-                    .buttonStyle(PillButtonStyle(kind: .primary))
-                    .keyboardShortcut(.defaultAction)
-                }
-                .padding(.horizontal, 18)
-                .padding(.top, 16)
-                .padding(.bottom, 16)
-            }
-        }
-        .onAppear { if apiKey.isEmpty { keyFocused = true } }
-        // Reload the account's models whenever the key changes (debounced while typing).
-        .task(id: apiKey) { await loadModels() }
-    }
-
-    private func loadModels() async {
-        let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard key.count >= 20 else {
-            models = OpenAI.fallbackModels
-            modelError = nil
-            return
-        }
-        try? await Task.sleep(for: .milliseconds(400))
-        guard !Task.isCancelled else { return }
-        loadingModels = true
-        defer { loadingModels = false }
-        do {
-            let live = try await OpenAI.listModels(apiKey: key)
-            guard !Task.isCancelled else { return }
-            if live.isEmpty {
-                modelError = "이 키로 쓸 수 있는 모델을 찾지 못해 기본 목록을 보여줘요."
-            } else {
-                models = live
-                modelError = nil
-            }
-        } catch {
-            guard !Task.isCancelled else { return }
-            models = OpenAI.fallbackModels
-            modelError = "모델 목록을 불러오지 못해 기본 목록을 보여줘요. (\(error.localizedDescription))"
-        }
     }
 }

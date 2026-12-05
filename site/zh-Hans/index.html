@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TaskPanel — 屏幕右上角的任务面板</title>
+<meta name="description" content="让进行中任务的当前步骤、D-day 和紧迫度始终可见的 macOS 浮动面板。">
+<link rel="alternate" hreflang="en" href="https://wndgur2.github.io/task-panel/">
+<link rel="alternate" hreflang="ko" href="https://wndgur2.github.io/task-panel/ko/">
+<link rel="alternate" hreflang="ja" href="https://wndgur2.github.io/task-panel/ja/">
+<link rel="alternate" hreflang="zh-Hans" href="https://wndgur2.github.io/task-panel/zh-Hans/">
+<link rel="alternate" hreflang="zh-Hant" href="https://wndgur2.github.io/task-panel/zh-Hant/">
+<link rel="alternate" hreflang="es" href="https://wndgur2.github.io/task-panel/es/">
+<link rel="alternate" hreflang="fr" href="https://wndgur2.github.io/task-panel/fr/">
+<link rel="alternate" hreflang="de" href="https://wndgur2.github.io/task-panel/de/">
+<link rel="alternate" hreflang="x-default" href="https://wndgur2.github.io/task-panel/">
+<style>
+  :root {
+    --bg: #f6f6f4;
+    --fg: #1d1d1f;
+    --muted: #6e6e73;
+    --line: rgba(0, 0, 0, 0.08);
+    --card: #ffffff;
+    --key: rgba(0, 0, 0, 0.06);
+    --accent: #2f6fde;
+    --green: #63a833;
+    --yellow: #efa329;
+    --red: #e54d4a;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161617;
+      --fg: #f2f2f2;
+      --muted: #9a9aa0;
+      --line: rgba(255, 255, 255, 0.1);
+      --card: #1f1f21;
+      --key: rgba(255, 255, 255, 0.09);
+      --accent: #5b93f0;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font: 16px/1.65 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  main { max-width: 920px; margin: 0 auto; padding: 0 24px 96px; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+
+
+  nav.langs { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 14px; padding: 18px 0 0; font-size: 13px; }
+  nav.langs a { color: var(--muted); }
+  nav.langs a[aria-current="page"] { color: var(--fg); font-weight: 600; }
+
+  header.hero {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 48px;
+    align-items: center;
+    padding: 64px 0 72px;
+  }
+  .eyebrow { font-size: 13px; color: var(--muted); letter-spacing: 0.02em; margin: 0 0 12px; }
+  h1 { font-size: 44px; line-height: 1.15; letter-spacing: -0.02em; margin: 0 0 18px; font-weight: 700; }
+  .lede { font-size: 18px; color: var(--muted); margin: 0 0 28px; max-width: 30em; }
+  .actions { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+  .button {
+    display: inline-block; padding: 10px 18px; border-radius: 9px;
+    background: var(--fg); color: var(--bg); font-weight: 600; font-size: 15px;
+  }
+  .button:hover { text-decoration: none; opacity: 0.88; }
+  .button.secondary { background: var(--key); color: var(--fg); }
+  .meta { font-size: 13px; color: var(--muted); margin-top: 14px; }
+  .shot {
+    display: block; border-radius: 14px;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.08), 0 18px 48px rgba(0,0,0,0.16);
+  }
+  .hero .shot { width: 232px; }
+
+  section { padding: 56px 0; border-top: 1px solid var(--line); }
+  h2 { font-size: 26px; letter-spacing: -0.01em; margin: 0 0 8px; }
+  .sub { color: var(--muted); margin: 0 0 32px; }
+
+  .features { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 16px; }
+  .feature { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 20px 22px; }
+  .feature h3 { font-size: 16px; margin: 0 0 6px; }
+  .feature p { margin: 0; color: var(--muted); font-size: 15px; }
+
+  .urgency { display: flex; gap: 22px; flex-wrap: wrap; margin-top: 20px; font-size: 15px; }
+  .urgency span { display: inline-flex; align-items: center; gap: 8px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+
+  .split { display: grid; grid-template-columns: 1fr auto; gap: 48px; align-items: start; }
+  table { border-collapse: collapse; width: 100%; font-size: 15px; }
+  td { padding: 10px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+  td:first-child { width: 11.5em; padding-right: 16px; white-space: nowrap; }
+  kbd {
+    font: 13px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+    background: var(--key); border-radius: 5px; padding: 3px 6px;
+  }
+  .note { font-size: 14px; color: var(--muted); margin-top: 18px; }
+
+  ol.steps { padding-left: 1.2em; margin: 0; }
+  ol.steps li { margin: 0 0 12px; }
+  pre {
+    background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+    padding: 14px 16px; overflow-x: auto; margin: 10px 0 0;
+    font: 13.5px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  code { font: 0.9em ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+  footer { border-top: 1px solid var(--line); padding-top: 28px; color: var(--muted); font-size: 14px; }
+
+  @media (max-width: 760px) {
+    header.hero, .split { grid-template-columns: 1fr; gap: 36px; }
+    header.hero { padding-top: 40px; }
+    h1 { font-size: 34px; }
+    .hero .shot { margin: 0 auto; }
+    .split .shot { width: 232px; margin: 0 auto; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <nav class="langs" aria-label="语言">
+    <a href="../" hreflang="en" lang="en">English</a>
+    <a href="../ko/" hreflang="ko" lang="ko">한국어</a>
+    <a href="../ja/" hreflang="ja" lang="ja">日本語</a>
+    <a href="../zh-Hans/" hreflang="zh-Hans" lang="zh-Hans" aria-current="page">简体中文</a>
+    <a href="../zh-Hant/" hreflang="zh-Hant" lang="zh-Hant">繁體中文</a>
+    <a href="../es/" hreflang="es" lang="es">Español</a>
+    <a href="../fr/" hreflang="fr" lang="fr">Français</a>
+    <a href="../de/" hreflang="de" lang="de">Deutsch</a>
+  </nav>
+  <header class="hero">
+    <div>
+      <p class="eyebrow">macOS 浮动任务面板</p>
+      <h1>做到哪一步，<br>始终一目了然。</h1>
+      <p class="lede">TaskPanel 是浮在屏幕右上角的小巧任务面板。它把进行中大任务的当前步骤、D-day 和紧迫度一并呈现，让你马上知道该先收尾哪件事。</p>
+      <div class="actions">
+        <a class="button" href="https://github.com/wndgur2/task-panel/releases/latest">下载</a>
+        <a class="button secondary" href="https://github.com/wndgur2/task-panel">GitHub</a>
+      </div>
+      <p class="meta">v0.1.0 · macOS 15 或更高版本 · Apple 芯片</p>
+    </div>
+    <img class="shot" src="../img/panel.png" width="232" alt="包含四个任务的 TaskPanel 面板。“重构支付模块”任务已展开，显示步骤列表。">
+  </header>
+
+  <section>
+    <h2>平时不打扰，需要时一看就清楚</h2>
+    <p class="sub">平时半透明地浮在屏幕上，鼠标移上去就变清晰。</p>
+    <div class="features">
+      <div class="feature">
+        <h3>任务与步骤</h3>
+        <p>把任务拆成步骤，并为每个步骤设定预计时间。每行只显示当前步骤，展开后可看到全部步骤。步骤是可选的。</p>
+      </div>
+      <div class="feature">
+        <h3>紧迫度</h3>
+        <p>用剩余步骤时间除以截止前剩余的工作日数，按每天所需时间决定颜色。标准可在设置中更改。</p>
+      </div>
+      <div class="feature">
+        <h3>完成与归档</h3>
+        <p>把鼠标移到步骤或任务上会出现完成按钮。完成的任务集中在设置的“已完成任务”标签页，可以恢复或删除。</p>
+      </div>
+      <div class="feature">
+        <h3>AI 草稿（可选）</h3>
+        <p>填入 OpenAI API 密钥后，可根据任务名称生成步骤和预计时间的草稿，并在标题和描述中显示自动补全。</p>
+      </div>
+      <div class="feature">
+        <h3>CLI</h3>
+        <p>App 的二进制文件本身就是 <code>taskpanel</code> CLI。在终端或聊天工具中做的更改会在 1 秒内显示在面板上。</p>
+      </div>
+      <div class="feature">
+        <h3>菜单栏与设置</h3>
+        <p>通过菜单栏图标或面板上的齿轮按钮打开设置。可以更改任务顺序（默认按 D-day 自动排序，也可手动）、面板不透明度、紧迫度标准和全局快捷键，还能拷贝给智能体用的技能。</p>
+      </div>
+      <div class="feature">
+        <h3>8 种语言</h3>
+        <p>한국어、English、日本語、简体中文、繁體中文、Español、Français、Deutsch。默认跟随 macOS 语言，可在“设置”→“通用”中更改。</p>
+      </div>
+      <div class="feature">
+        <h3>本地存储</h3>
+        <p>所有任务只保存在你 Mac 上的 JSON 文件中。不需要账户，也没有服务器。</p>
+      </div>
+    </div>
+    <div class="urgency" aria-label="紧迫度颜色">
+      <span><i class="dot" style="background: var(--green)"></i>每天 2 小时以内</span>
+      <span><i class="dot" style="background: var(--yellow)"></i>每天 4 小时以内</span>
+      <span><i class="dot" style="background: var(--red)"></i>超过此值，或已逾期</span>
+    </div>
+  </section>
+
+  <section>
+    <div class="split">
+      <div>
+        <h2>无需鼠标</h2>
+        <p class="sub">在任意 App 中按 <kbd>⌥⌘T</kbd> 进入面板标记完成，再按 <kbd>Esc</kbd> 回到手头的工作。</p>
+        <table>
+          <tr><td><kbd>⌥⌘T</kbd></td><td>打开面板并获得键盘焦点。再按一次回到原来的 App（可在设置中更改）</td></tr>
+          <tr><td><kbd>Tab</kbd> <kbd>↓</kbd> / <kbd>⇧Tab</kbd> <kbd>↑</kbd></td><td>任务 → 该任务的各步骤 → 下一个任务</td></tr>
+          <tr><td><kbd>Return</kbd></td><td>编辑焦点所在的任务</td></tr>
+          <tr><td><kbd>⌘Return</kbd></td><td>完成焦点所在的任务或步骤</td></tr>
+          <tr><td><kbd>⌘N</kbd></td><td>新建任务</td></tr>
+          <tr><td><kbd>Esc</kbd></td><td>回到原来的 App</td></tr>
+          <tr><td><kbd>⌘W</kbd></td><td>关闭面板</td></tr>
+          <tr><td><kbd>⌘Z</kbd> / <kbd>⌘⇧Z</kbd></td><td>撤销 / 重做</td></tr>
+        </table>
+        <p class="note">在任务窗口中也可以按 Tab 在输入框和按钮之间切换；截止日期可用方向键按天或按周调整，配合 <kbd>⇧</kbd> 按月调整。</p>
+      </div>
+      <img class="shot" src="../img/keyboard.png" width="232" alt="键盘焦点位于“更新示例代码”步骤的面板。">
+    </div>
+  </section>
+
+  <section>
+    <h2>添加与编辑任务</h2>
+    <p class="sub">名称、截止日期、描述和步骤都在一个窗口中完成。修改步骤时间后，紧迫度会立即重新计算。</p>
+    <img class="shot" src="../img/editor.png" width="460" style="max-width: 100%; height: auto" alt="编辑任务窗口。显示名称、截止日期、描述、三个步骤和剩余时间摘要。">
+  </section>
+
+  <section id="install">
+    <h2>安装</h2>
+    <p class="sub">macOS 15 或更高版本，Apple 芯片。</p>
+    <ol class="steps">
+      <li>从<a href="https://github.com/wndgur2/task-panel/releases/latest">最新发布版</a>下载 <code>TaskPanel-v0.1.0.zip</code> 并解压。</li>
+      <li>将 <code>TaskPanel.app</code> 移到 <code>~/Applications</code>。</li>
+      <li>此 App 未经公证，首次打开前需要清除一次隔离标记。
+        <pre>xattr -dr com.apple.quarantine ~/Applications/TaskPanel.app</pre>
+      </li>
+      <li>打开 App。不会出现 Dock 图标，只显示面板。关闭面板后，把指针移到屏幕右上角即可重新打开。</li>
+    </ol>
+    <p class="note">从源代码构建只需运行 <code>./build.sh install</code>（无需 Xcode）。详情请参阅 <a href="https://github.com/wndgur2/task-panel/blob/main/README.zh-Hans.md">README</a>。</p>
+  </section>
+
+  <footer>
+    TaskPanel v0.1.0 · <a href="https://github.com/wndgur2/task-panel">github.com/wndgur2/task-panel</a>
+  </footer>
+</main>
+</body>
+</html>

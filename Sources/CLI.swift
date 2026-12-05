@@ -5,14 +5,14 @@ import Foundation
 /// a second. Tasks are addressed by list number (1 = top), id prefix, or title.
 enum CLI {
     static let usage = """
-    usage: taskpanel <command> [options]   (add --json for machine-readable output)
+    usage: taskpanel <command> [options]   (add --json for machine-readable output, --lang <code> for the language)
 
       list                                   all tasks with steps and pace
       show <task>                            one task
       add <title> --due <date> [--note <text>] [--step "<title>=<hours>"]... [--draft] [--bottom]   (steps optional)
       edit <task> [--title <t>] [--due <date>] [--note <text>]
       rm <task>
-      move <task> <top|bottom|up|down|N>
+      move <task> <top|bottom|up|down|N>     only when the order is manual (Settings → General)
       step add <task> <title> [--hours <h>] [--at <n>]
       step edit <task> <n> [--title <t>] [--hours <h>]
       step rm <task> <n>
@@ -29,6 +29,7 @@ enum CLI {
     <task>: list number, id prefix, or (part of) the title
     <archived>: number in `archived`, id prefix, or (part of) the title
     <date>: YYYY-MM-DD, today, tomorrow, +N (days), or a weekday like fri
+    <code>: ko, en, ja, zh-Hans, zh-Hant, es, fr, de (default: the app's language setting)
     """
 
     private static let commands: Set<String> = [
@@ -44,6 +45,11 @@ enum CLI {
     /// Returns false when the arguments aren't a CLI command, so the app starts instead.
     static func run() -> Bool {
         var args = Array(CommandLine.arguments.dropFirst())
+        // --lang before anything is looked up: the language is fixed once read.
+        if let i = args.firstIndex(of: "--lang"), i + 1 < args.count {
+            L10n.commandLineOverride = Language(tag: args[i + 1])
+            args.removeSubrange(i...(i + 1))
+        }
         guard let command = args.first, commands.contains(command) else { return false }
         args.removeFirst()
         let json = args.contains("--json")
@@ -63,7 +69,7 @@ enum CLI {
     private static func execute(_ command: String, _ args: inout [String], json: Bool) throws -> String {
         switch command {
         case "help", "--help", "-h":
-            return usage
+            return L(usage)
         case "list":
             let items = try ItemsFile.load()
             return json ? encode(items.enumerated().map { describe($1, index: $0) }) : listText(items)
@@ -84,8 +90,11 @@ enum CLI {
             let i = try resolve(try positional(&args, "task"), in: items)
             let removed = items.remove(at: i)
             try ItemsFile.save(items)
-            return json ? encode(["removed": removed.title]) : "삭제함: \(removed.title)"
+            return json ? encode(["removed": removed.title]) : L("삭제함: {title}", ["title": removed.title])
         case "move":
+            if TaskOrder.current == .dday {
+                throw Failure(L("작업이 D-day 순으로 자동 정렬되고 있어요. 순서를 직접 정하려면 설정 → 일반 → 작업 순서를 '직접'으로 바꾸세요."))
+            }
             var items = try ItemsFile.load()
             let i = try resolve(try positional(&args, "task"), in: items)
             let target = try positional(&args, "position")
@@ -96,7 +105,7 @@ enum CLI {
             case "up": to = max(i - 1, 0)
             case "down": to = min(i + 1, items.count - 1)
             default:
-                guard let n = Int(target), n >= 1 else { throw Failure("position must be top, bottom, up, down or a number") }
+                guard let n = Int(target), n >= 1 else { throw Failure(L("position must be top, bottom, up, down or a number")) }
                 to = min(n - 1, items.count - 1)
             }
             let item = items.remove(at: i)
@@ -109,19 +118,19 @@ enum CLI {
             let done = command == "done"
             return try mutate(&args, json: json) { item, args in
                 var numbers = try args.map { arg -> Int in
-                    guard let n = Int(arg) else { throw Failure("step numbers must be integers: \(arg)") }
+                    guard let n = Int(arg) else { throw Failure(L("step numbers must be integers: {arg}", ["arg": arg])) }
                     return n
                 }
                 args.removeAll()
-                if item.steps.isEmpty { throw Failure("this task has no steps") }
+                if item.steps.isEmpty { throw Failure(L("this task has no steps")) }
                 if numbers.isEmpty {
                     guard done, let current = item.currentIndex else {
-                        throw Failure(done ? "all steps are already done" : "say which step numbers to reopen")
+                        throw Failure(done ? L("all steps are already done") : L("say which step numbers to reopen"))
                     }
                     numbers = [current + 1]
                 }
                 for n in numbers {
-                    guard item.steps.indices.contains(n - 1) else { throw Failure("no step \(n) (has \(item.steps.count))") }
+                    guard item.steps.indices.contains(n - 1) else { throw Failure(L("no step {n} (has {count})", ["n": n, "count": item.steps.count])) }
                     item.steps[n - 1].done = done
                 }
             }
@@ -136,13 +145,13 @@ enum CLI {
             // Archive first: a failure in between leaves a duplicate, never a lost task.
             try ArchiveFile.save(archive)
             try ItemsFile.save(items)
-            return json ? encode(describe(item, index: 0)) : "완료함: \(item.title)"
+            return json ? encode(describe(item, index: 0)) : L("완료함: {title}", ["title": item.title])
         case "archived":
             let archive = try ArchiveFile.load()
             return json ? encode(archive.enumerated().map { describe($1, index: $0) }) : archivedText(archive)
         case "restore":
             var archive = try ArchiveFile.load()
-            guard !archive.isEmpty else { throw Failure("there are no completed tasks") }
+            guard !archive.isEmpty else { throw Failure(L("there are no completed tasks")) }
             let i = try resolve(try positional(&args, "completed task"), in: archive)
             try rejectLeftovers(args)
             var item = archive.remove(at: i)
@@ -177,7 +186,7 @@ enum CLI {
                 title = try require(&args, "--title")
                 note = args.first ?? ""
             default:
-                throw Failure("suggest takes 'title' or 'note'")
+                throw Failure(L("suggest takes 'title' or 'note'"))
             }
             // The first call also fetches the model list and opens the connection, as the
             // app does when the editor opens; later calls show the warm, in-app latency.
@@ -204,7 +213,7 @@ enum CLI {
             let models = try blocking { try await OpenAI.listModels(apiKey: config.apiKey) }
             return json ? encode(models) : models.joined(separator: "\n")
         default:
-            throw Failure(usage)
+            throw Failure(L(usage))
         }
     }
 
@@ -239,7 +248,7 @@ enum CLI {
                 let hours = try option(&args, "--hours").map(parseHours) ?? 1
                 let step = Step(title: title, hours: hours)
                 if let at = try option(&args, "--at") {
-                    guard let n = Int(at), n >= 1 else { throw Failure("--at must be a step number") }
+                    guard let n = Int(at), n >= 1 else { throw Failure(L("--at must be a step number")) }
                     item.steps.insert(step, at: min(n - 1, item.steps.count))
                 } else {
                     item.steps.append(step)
@@ -257,7 +266,7 @@ enum CLI {
                 item.steps.remove(at: n)
             }
         default:
-            throw Failure("unknown step action '\(action)' (add, edit, rm)")
+            throw Failure(L("unknown step action '{action}' (add, edit, rm)", ["action": action]))
         }
     }
 
@@ -275,9 +284,9 @@ enum CLI {
     // MARK: Resolving
 
     static func resolve(_ query: String, in items: [WorkItem]) throws -> Int {
-        guard !items.isEmpty else { throw Failure("there are no tasks") }
+        guard !items.isEmpty else { throw Failure(L("there are no tasks")) }
         if let n = Int(query) {
-            guard items.indices.contains(n - 1) else { throw Failure("no task \(n) (there are \(items.count))") }
+            guard items.indices.contains(n - 1) else { throw Failure(L("no task {n} (there are {count})", ["n": n, "count": items.count])) }
             return n - 1
         }
         let lower = query.lowercased()
@@ -288,17 +297,17 @@ enum CLI {
         let matches = items.indices.filter { items[$0].title.lowercased().contains(lower) }
         switch matches.count {
         case 1: return matches[0]
-        case 0: throw Failure("no task matches '\(query)'")
+        case 0: throw Failure(L("no task matches '{query}'", ["query": query]))
         default:
             let names = matches.map { "\($0 + 1). \(items[$0].title)" }.joined(separator: ", ")
-            throw Failure("'\(query)' matches several tasks: \(names)")
+            throw Failure(L("'{query}' matches several tasks: {names}", ["query": query, "names": names]))
         }
     }
 
     private static func stepNumber(_ args: inout [String], in item: WorkItem) throws -> Int {
         let raw = try positional(&args, "step number")
         guard let n = Int(raw), item.steps.indices.contains(n - 1) else {
-            throw Failure("no step \(raw) (has \(item.steps.count))")
+            throw Failure(L("no step {raw} (has {count})", ["raw": raw, "count": item.steps.count]))
         }
         return n - 1
     }
@@ -306,20 +315,20 @@ enum CLI {
     // MARK: Parsing
 
     private static func positional(_ args: inout [String], _ name: String) throws -> String {
-        guard let i = args.firstIndex(where: { !$0.hasPrefix("--") }) else { throw Failure("missing \(name)") }
+        guard let i = args.firstIndex(where: { !$0.hasPrefix("--") }) else { throw Failure(L("missing {name}", ["name": name])) }
         return args.remove(at: i)
     }
 
     private static func option(_ args: inout [String], _ name: String) throws -> String? {
         guard let i = args.firstIndex(of: name) else { return nil }
-        guard i + 1 < args.count else { throw Failure("\(name) needs a value") }
+        guard i + 1 < args.count else { throw Failure(L("{name} needs a value", ["name": name])) }
         let value = args[i + 1]
         args.removeSubrange(i...(i + 1))
         return value
     }
 
     private static func require(_ args: inout [String], _ name: String) throws -> String {
-        guard let value = try option(&args, name) else { throw Failure("missing \(name)") }
+        guard let value = try option(&args, name) else { throw Failure(L("missing {name}", ["name": name])) }
         return value
     }
 
@@ -330,12 +339,12 @@ enum CLI {
     }
 
     private static func rejectLeftovers(_ args: [String]) throws {
-        if !args.isEmpty { throw Failure("unexpected arguments: \(args.joined(separator: " "))") }
+        if !args.isEmpty { throw Failure(L("unexpected arguments: {args}", ["args": args.joined(separator: " ")])) }
     }
 
     private static func parseHours(_ raw: String) throws -> Double {
         guard let h = Double(raw.replacingOccurrences(of: "h", with: "")), h > 0 else {
-            throw Failure("hours must be a positive number: \(raw)")
+            throw Failure(L("hours must be a positive number: {raw}", ["raw": raw]))
         }
         return max(0.5, (h * 2).rounded() / 2)
     }
@@ -344,7 +353,7 @@ enum CLI {
     private static func parseStep(_ spec: String) throws -> Step {
         guard let eq = spec.lastIndex(of: "=") else { return Step(title: spec, hours: 1) }
         let title = spec[..<eq].trimmingCharacters(in: .whitespaces)
-        guard !title.isEmpty else { throw Failure("step needs a title: \(spec)") }
+        guard !title.isEmpty else { throw Failure(L("step needs a title: {spec}", ["spec": spec])) }
         return Step(title: title, hours: try parseHours(String(spec[spec.index(after: eq)...])))
     }
 
@@ -353,8 +362,8 @@ enum CLI {
         let today = calendar.startOfDay(for: now)
         let lower = raw.lowercased()
         switch lower {
-        case "today", "오늘": return today
-        case "tomorrow", "내일": return calendar.date(byAdding: .day, value: 1, to: today)!
+        case "today", L("오늘"): return today
+        case "tomorrow", L("내일"): return calendar.date(byAdding: .day, value: 1, to: today)!
         default: break
         }
         if lower.hasPrefix("+"), let n = Int(lower.dropFirst()) {
@@ -367,7 +376,7 @@ enum CLI {
             return calendar.date(byAdding: .day, value: ahead == 0 ? 7 : ahead, to: today)!
         }
         guard let date = Fmt.isoDay.date(from: raw) else {
-            throw Failure("can't read date '\(raw)' (use YYYY-MM-DD, today, tomorrow, +N, or a weekday)")
+            throw Failure(L("can't read date '{raw}' (use YYYY-MM-DD, today, tomorrow, +N, or a weekday)", ["raw": raw]))
         }
         return calendar.startOfDay(for: date)
     }
@@ -438,14 +447,14 @@ enum CLI {
     }
 
     private static func listText(_ items: [WorkItem]) -> String {
-        items.isEmpty ? "작업 없음" : items.enumerated().map { taskText($1, index: $0) }.joined(separator: "\n\n")
+        items.isEmpty ? L("작업 없음") : items.enumerated().map { taskText($1, index: $0) }.joined(separator: "\n\n")
     }
 
     private static func archivedText(_ archive: [WorkItem]) -> String {
-        guard !archive.isEmpty else { return "완료한 작업 없음" }
+        guard !archive.isEmpty else { return L("완료한 작업 없음") }
         return archive.enumerated().map { index, item in
             let done = item.completedAt.map { Fmt.isoDay.string(from: $0) } ?? "?"
-            return "\(index + 1). \(item.title)  완료 \(done)  (마감 \(Fmt.isoDay.string(from: item.due)))"
+            return "\(index + 1). \(item.title)  " + L("완료 {date}  (마감 {due})", ["date": done, "due": Fmt.isoDay.string(from: item.due)])
         }.joined(separator: "\n")
     }
 
@@ -458,7 +467,8 @@ enum CLI {
         case .critical: mark = "🔴"
         case .finished: mark = "⚪️"
         }
-        var lines = ["\(index + 1). \(mark) \(item.title)  \(Fmt.dday(pace.daysLeft)) (\(Fmt.isoDay.string(from: item.due)))  \(Fmt.pace(pace))"]
+        let paceText = Fmt.pace(pace)
+        var lines = ["\(index + 1). \(mark) \(item.title)  \(Fmt.dday(pace.daysLeft)) (\(Fmt.isoDay.string(from: item.due)))" + (paceText.isEmpty ? "" : "  \(paceText)")]
         if !item.note.isEmpty { lines.append("   \(item.note)") }
         for (n, step) in item.steps.enumerated() {
             let marker = step.done ? "✓" : n == item.currentIndex ? "→" : " "

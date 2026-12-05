@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TaskPanel — 画面右上のタスクパネル</title>
+<meta name="description" content="進行中のタスクの現在のステップ、D-day、緊急度を常に表示するmacOSのフローティングパネル。">
+<link rel="alternate" hreflang="en" href="https://wndgur2.github.io/task-panel/">
+<link rel="alternate" hreflang="ko" href="https://wndgur2.github.io/task-panel/ko/">
+<link rel="alternate" hreflang="ja" href="https://wndgur2.github.io/task-panel/ja/">
+<link rel="alternate" hreflang="zh-Hans" href="https://wndgur2.github.io/task-panel/zh-Hans/">
+<link rel="alternate" hreflang="zh-Hant" href="https://wndgur2.github.io/task-panel/zh-Hant/">
+<link rel="alternate" hreflang="es" href="https://wndgur2.github.io/task-panel/es/">
+<link rel="alternate" hreflang="fr" href="https://wndgur2.github.io/task-panel/fr/">
+<link rel="alternate" hreflang="de" href="https://wndgur2.github.io/task-panel/de/">
+<link rel="alternate" hreflang="x-default" href="https://wndgur2.github.io/task-panel/">
+<style>
+  :root {
+    --bg: #f6f6f4;
+    --fg: #1d1d1f;
+    --muted: #6e6e73;
+    --line: rgba(0, 0, 0, 0.08);
+    --card: #ffffff;
+    --key: rgba(0, 0, 0, 0.06);
+    --accent: #2f6fde;
+    --green: #63a833;
+    --yellow: #efa329;
+    --red: #e54d4a;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161617;
+      --fg: #f2f2f2;
+      --muted: #9a9aa0;
+      --line: rgba(255, 255, 255, 0.1);
+      --card: #1f1f21;
+      --key: rgba(255, 255, 255, 0.09);
+      --accent: #5b93f0;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font: 16px/1.65 -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  main { max-width: 920px; margin: 0 auto; padding: 0 24px 96px; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+
+
+  nav.langs { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 14px; padding: 18px 0 0; font-size: 13px; }
+  nav.langs a { color: var(--muted); }
+  nav.langs a[aria-current="page"] { color: var(--fg); font-weight: 600; }
+
+  header.hero {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 48px;
+    align-items: center;
+    padding: 64px 0 72px;
+  }
+  .eyebrow { font-size: 13px; color: var(--muted); letter-spacing: 0.02em; margin: 0 0 12px; }
+  h1 { font-size: 44px; line-height: 1.15; letter-spacing: -0.02em; margin: 0 0 18px; font-weight: 700; }
+  .lede { font-size: 18px; color: var(--muted); margin: 0 0 28px; max-width: 30em; }
+  .actions { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+  .button {
+    display: inline-block; padding: 10px 18px; border-radius: 9px;
+    background: var(--fg); color: var(--bg); font-weight: 600; font-size: 15px;
+  }
+  .button:hover { text-decoration: none; opacity: 0.88; }
+  .button.secondary { background: var(--key); color: var(--fg); }
+  .meta { font-size: 13px; color: var(--muted); margin-top: 14px; }
+  .shot {
+    display: block; border-radius: 14px;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.08), 0 18px 48px rgba(0,0,0,0.16);
+  }
+  .hero .shot { width: 232px; }
+
+  section { padding: 56px 0; border-top: 1px solid var(--line); }
+  h2 { font-size: 26px; letter-spacing: -0.01em; margin: 0 0 8px; }
+  .sub { color: var(--muted); margin: 0 0 32px; }
+
+  .features { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 16px; }
+  .feature { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 20px 22px; }
+  .feature h3 { font-size: 16px; margin: 0 0 6px; }
+  .feature p { margin: 0; color: var(--muted); font-size: 15px; }
+
+  .urgency { display: flex; gap: 22px; flex-wrap: wrap; margin-top: 20px; font-size: 15px; }
+  .urgency span { display: inline-flex; align-items: center; gap: 8px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+
+  .split { display: grid; grid-template-columns: 1fr auto; gap: 48px; align-items: start; }
+  table { border-collapse: collapse; width: 100%; font-size: 15px; }
+  td { padding: 10px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+  td:first-child { width: 11.5em; padding-right: 16px; white-space: nowrap; }
+  kbd {
+    font: 13px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+    background: var(--key); border-radius: 5px; padding: 3px 6px;
+  }
+  .note { font-size: 14px; color: var(--muted); margin-top: 18px; }
+
+  ol.steps { padding-left: 1.2em; margin: 0; }
+  ol.steps li { margin: 0 0 12px; }
+  pre {
+    background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+    padding: 14px 16px; overflow-x: auto; margin: 10px 0 0;
+    font: 13.5px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  code { font: 0.9em ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+  footer { border-top: 1px solid var(--line); padding-top: 28px; color: var(--muted); font-size: 14px; }
+
+  @media (max-width: 760px) {
+    header.hero, .split { grid-template-columns: 1fr; gap: 36px; }
+    header.hero { padding-top: 40px; }
+    h1 { font-size: 34px; }
+    .hero .shot { margin: 0 auto; }
+    .split .shot { width: 232px; margin: 0 auto; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <nav class="langs" aria-label="言語">
+    <a href="../" hreflang="en" lang="en">English</a>
+    <a href="../ko/" hreflang="ko" lang="ko">한국어</a>
+    <a href="../ja/" hreflang="ja" lang="ja" aria-current="page">日本語</a>
+    <a href="../zh-Hans/" hreflang="zh-Hans" lang="zh-Hans">简体中文</a>
+    <a href="../zh-Hant/" hreflang="zh-Hant" lang="zh-Hant">繁體中文</a>
+    <a href="../es/" hreflang="es" lang="es">Español</a>
+    <a href="../fr/" hreflang="fr" lang="fr">Français</a>
+    <a href="../de/" hreflang="de" lang="de">Deutsch</a>
+  </nav>
+  <header class="hero">
+    <div>
+      <p class="eyebrow">macOSのフローティングタスクパネル</p>
+      <h1>いま、どのステップにいるか。<br>いつでもひと目で。</h1>
+      <p class="lede">TaskPanelは、画面右上に浮かぶ小さなタスクパネルです。進行中の大きなタスクの現在のステップ、D-day、緊急度がひと目でわかるので、次に何を仕上げるべきかがすぐに判断できます。</p>
+      <div class="actions">
+        <a class="button" href="https://github.com/wndgur2/task-panel/releases/latest">ダウンロード</a>
+        <a class="button secondary" href="https://github.com/wndgur2/task-panel">GitHub</a>
+      </div>
+      <p class="meta">v0.1.0 · macOS 15以降 · Appleシリコン</p>
+    </div>
+    <img class="shot" src="../img/panel.png" width="232" alt="4つのタスクがあるTaskPanelのパネル。決済モジュールのリファクタリングのタスクが展開され、ステップの一覧が見えている。">
+  </header>
+
+  <section>
+    <h2>ふだんは控えめに、必要なときははっきりと</h2>
+    <p class="sub">ふだんは半透明で浮かんでいて、ポインタを合わせるとはっきり表示されます。</p>
+    <div class="features">
+      <div class="feature">
+        <h3>タスクとステップ</h3>
+        <p>タスクをステップに分け、ステップごとに見積もり時間を設定します。行には現在のステップだけが表示され、展開するとすべてのステップが表示されます。ステップは任意です。</p>
+      </div>
+      <div class="feature">
+        <h3>緊急度</h3>
+        <p>残りのステップ時間を期限までの残り平日数で割り、1日に必要な時間で色が決まります。基準は設定で変更できます。</p>
+      </div>
+      <div class="feature">
+        <h3>完了とアーカイブ</h3>
+        <p>ステップやタスクにポインタを合わせると完了ボタンが表示されます。終えたタスクは設定の「完了タスク」タブに集まり、戻したり削除したりできます。</p>
+      </div>
+      <div class="feature">
+        <h3>AI下書き（任意）</h3>
+        <p>OpenAI APIキーを入力すると、タスク名からステップと見積もり時間の下書きを作成し、タイトル・メモに自動補完を表示します。</p>
+      </div>
+      <div class="feature">
+        <h3>CLI</h3>
+        <p>アプリのバイナリがそのまま <code>taskpanel</code> CLIです。ターミナルやチャットツールで変更した内容が、1秒以内にパネルに反映されます。</p>
+      </div>
+      <div class="feature">
+        <h3>メニューバーと設定</h3>
+        <p>メニューバーのアイコンやパネルの歯車ボタンから設定を開きます。タスクの順序（デフォルトはD-day順の自動並べ替え、または手動）、パネルの不透明度、緊急度の基準、グローバルショートカットを変更でき、エージェント用のスキルもコピーできます。</p>
+      </div>
+      <div class="feature">
+        <h3>8言語</h3>
+        <p>한국어、English、日本語、简体中文、繁體中文、Español、Français、Deutsch。デフォルトはmacOSの言語に従い、設定 → 一般で変更できます。</p>
+      </div>
+      <div class="feature">
+        <h3>ローカル保存</h3>
+        <p>すべてのタスクは、お使いのMacのJSONファイルにのみ保存されます。アカウントもサーバもありません。</p>
+      </div>
+    </div>
+    <div class="urgency" aria-label="緊急度の色">
+      <span><i class="dot" style="background: var(--green)"></i>1日2時間以下</span>
+      <span><i class="dot" style="background: var(--yellow)"></i>1日4時間以下</span>
+      <span><i class="dot" style="background: var(--red)"></i>それ以上、または期限超過</span>
+    </div>
+  </section>
+
+  <section>
+    <div class="split">
+      <div>
+        <h2>マウスなしで</h2>
+        <p class="sub">どのアプリからでも <kbd>⌥⌘T</kbd> でパネルを操作して完了にし、<kbd>Esc</kbd> で元の作業に戻れます。</p>
+        <table>
+          <tr><td><kbd>⌥⌘T</kbd></td><td>パネルを開いてキーボードで操作。もう一度押すと元のアプリへ（設定で変更可）</td></tr>
+          <tr><td><kbd>Tab</kbd> <kbd>↓</kbd> / <kbd>⇧Tab</kbd> <kbd>↑</kbd></td><td>タスク → そのタスクのステップ → 次のタスク</td></tr>
+          <tr><td><kbd>Return</kbd></td><td>フォーカス中のタスクを編集</td></tr>
+          <tr><td><kbd>⌘Return</kbd></td><td>フォーカス中のタスクまたはステップを完了</td></tr>
+          <tr><td><kbd>⌘N</kbd></td><td>新規タスク</td></tr>
+          <tr><td><kbd>Esc</kbd></td><td>元のアプリへ</td></tr>
+          <tr><td><kbd>⌘W</kbd></td><td>パネルを閉じる</td></tr>
+          <tr><td><kbd>⌘Z</kbd> / <kbd>⌘⇧Z</kbd></td><td>取り消す / やり直す</td></tr>
+        </table>
+        <p class="note">タスクウインドウでもTabで欄とボタンを移動でき、期限は矢印キーで1日・1週間ずつ、<kbd>⇧</kbd> と一緒に押すと1か月ずつ変わります。</p>
+      </div>
+      <img class="shot" src="../img/keyboard.png" width="232" alt="キーボードフォーカスが「サンプルコードの更新」ステップにあるパネル。">
+    </div>
+  </section>
+
+  <section>
+    <h2>タスクの追加と編集</h2>
+    <p class="sub">名前、期限、メモ、ステップをひとつのウインドウで。ステップの時間を変えると、緊急度がすぐに再計算されます。</p>
+    <img class="shot" src="../img/editor.png" width="460" style="max-width: 100%; height: auto" alt="タスクの編集ウインドウ。名前、期限、メモ、3つのステップと残り時間の概要が見えている。">
+  </section>
+
+  <section id="install">
+    <h2>インストール</h2>
+    <p class="sub">macOS 15以降、Appleシリコン。</p>
+    <ol class="steps">
+      <li><a href="https://github.com/wndgur2/task-panel/releases/latest">最新リリース</a>から <code>TaskPanel-v0.1.0.zip</code> をダウンロードして展開します。</li>
+      <li><code>TaskPanel.app</code> を <code>~/Applications</code> に移動します。</li>
+      <li>公証されていないアプリのため、最初に一度だけ隔離属性を削除すると開けるようになります。
+        <pre>xattr -dr com.apple.quarantine ~/Applications/TaskPanel.app</pre>
+      </li>
+      <li>アプリを開きます。Dockアイコンは出ず、パネルだけが表示されます。閉じたパネルは、ポインタを画面右上の隅まで動かすと再び開きます。</li>
+    </ol>
+    <p class="note">ソースからビルドするなら <code>./build.sh install</code> だけで済みます（Xcode不要）。詳しくは <a href="https://github.com/wndgur2/task-panel/blob/main/README.ja.md">README</a> をご覧ください。</p>
+  </section>
+
+  <footer>
+    TaskPanel v0.1.0 · <a href="https://github.com/wndgur2/task-panel">github.com/wndgur2/task-panel</a>
+  </footer>
+</main>
+</body>
+</html>

@@ -36,10 +36,10 @@ enum DraftError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .missingKey: return "설정에서 OpenAI API 키를 입력하세요."
-        case .http(let code, let message): return "OpenAI 오류 (\(code)): \(message)"
-        case .refused(let message): return "초안을 만들지 못했어요: \(message)"
-        case .badResponse: return "OpenAI 응답을 읽지 못했어요. 다시 시도하세요."
+        case .missingKey: return L("설정에서 OpenAI API 키를 입력하세요.")
+        case .http(let code, let message): return L("OpenAI 오류 ({code}): {message}", ["code": code, "message": message])
+        case .refused(let message): return L("초안을 만들지 못했어요: {message}", ["message": message])
+        case .badResponse: return L("OpenAI 응답을 읽지 못했어요. 다시 시도하세요.")
         }
     }
 }
@@ -140,7 +140,7 @@ enum OpenAI {
 
         let instructions = """
         개발자의 업무 계획을 돕는다. 주어진 업무를 마감일까지 순서대로 진행할 3~7개의 단계로 나눈다.
-        각 단계 제목은 무엇을 끝내는 단계인지 드러나는 짧은 한국어 명사구(20자 이내)로 쓴다.
+        각 단계 제목은 무엇을 끝내는 단계인지 드러나는 짧은 명사구(20자 이내)로, 업무 제목과 같은 언어로 쓴다.
         hours는 그 단계에 실제로 집중해서 쓸 예상 작업 시간이며 0.5 단위다. 회의나 대기 시간은 넣지 않는다.
         """
         let input = """
@@ -269,7 +269,7 @@ actor Completer {
             작업 관리 앱 '작업 이름' 입력란의 자동완성. «» 안은 사용자가 지금까지 입력한 글자다.
             그 글자로 시작하는 완성된 작업 이름 전체를 한 줄로 출력한다. 입력한 글자는 한 글자도 바꾸지 않고 그대로 앞에 둔다.
             마지막 단어는 쓰다 만 단어일 수 있으니 그 단어를 띄어쓰기 없이 마저 완성하고, 필요하면 짧게 덧붙인다.
-            전체 25자 이내의 짧은 명사구. 따옴표·설명·마침표 없이 이름만. 이미 완결된 이름이면 입력을 그대로 출력한다.
+            전체 25자 이내의 짧은 명사구로, 입력한 글자와 같은 언어로 쓴다. 따옴표·설명·마침표 없이 이름만. 이미 완결된 이름이면 입력을 그대로 출력한다.
             예시)
             «API 사용량 대» → API 사용량 대시보드 개선
             «온보딩» → 온보딩 문서 정리
@@ -283,7 +283,7 @@ actor Completer {
             작업 관리 앱 '설명' 입력란의 자동완성. 작업 이름과 «» 안의 지금까지 쓴 설명을 보고, 그 바로 뒤에 이어 붙일 텍스트만 출력한다.
             마지막 단어를 쓰다 말았으면 공백 없이 그 단어부터 마저 쓴다. 단어가 끝났으면 공백 하나로 시작한다.
             쓰던 문장이 끝나지 않았으면 문법에 맞게 마저 끝내고, 끝났으면 다음 한 문장을 쓴다. 설명이 비어 있으면 목표가 드러나는 첫 문장을 쓴다.
-            쓴 내용을 반복하지 않고, 따옴표나 머리말 없이 한 문장 이내로 짧게.
+            작업 이름·설명과 같은 언어로 쓰고, 쓴 내용을 반복하지 않고, 따옴표나 머리말 없이 한 문장 이내로 짧게.
             예시)
             작업: 사용량 대시보드 개선 / «쿼리가 느려서» →  대시보드 로딩이 오래 걸린다.
             작업: 사용량 대시보드 개선 / «쿼리가 느려서 대» → 시보드 로딩이 오래 걸린다.

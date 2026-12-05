@@ -7,6 +7,8 @@ enum PanelMetrics {
     static let corner: CGFloat = 12
     /// The panel lights up this far outside its visible edge.
     static let hoverSlop: CGFloat = 18
+    /// Seconds the pointer may be outside before hover ends.
+    static let hoverGrace: TimeInterval = 0.4
 }
 
 @MainActor
@@ -94,9 +96,28 @@ struct PanelActions {
     var edit: (WorkItem) -> Void
     var close: () -> Void
     var settings: () -> Void
+    var help: () -> Void
     var archive: () -> Void
     var quit: () -> Void
     var resize: (CGSize) -> Void
+    /// ⌘Z / ⌘⇧Z, also offered in the right-click menu: a click on the panel doesn't take
+    /// the keyboard from the app in front, so right after a mouse action ⌘Z goes there.
+    var undo: () -> Void
+    var redo: () -> Void
+}
+
+/// "실행 취소: 작업 완료" and its redo, at the top of the panel's right-click menus.
+struct HistoryMenuItems: View {
+    let store: Store
+    let actions: PanelActions
+
+    var body: some View {
+        if store.undoTitle != nil || store.redoTitle != nil {
+            if let title = store.undoTitle { Button(title, action: actions.undo) }
+            if let title = store.redoTitle { Button(title, action: actions.redo) }
+            Divider()
+        }
+    }
 }
 
 enum Palette {
@@ -140,13 +161,14 @@ struct PanelView: View {
     let store: Store
     let state: PanelState
     let actions: PanelActions
+    @AppStorage(AppPrefs.idleOpacityKey, store: AppPaths.defaults) private var idleOpacity = AppPrefs.idleOpacityDefault
 
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: PanelMetrics.corner, style: .continuous) }
 
     var body: some View {
         VStack(spacing: 0) {
             if store.items.isEmpty {
-                Text("작업 없음")
+                Text(L("작업 없음"))
                     .font(.system(size: 11))
                     .foregroundStyle(.tertiary)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -165,15 +187,18 @@ struct PanelView: View {
         .frame(width: PanelMetrics.width)
         // Only the backdrop fades when idle; text keeps full contrast.
         // Dragging anywhere moves the panel (FloatingPanel.sendEvent).
-        .background(VisualEffect().opacity(state.hovering ? 1 : 0.5))
+        .background(VisualEffect().opacity(state.hovering ? 1 : idleOpacity))
         .clipShape(shape)
         .overlay(shape.strokeBorder(Color.primary.opacity(state.hovering ? 0.14 : 0.05), lineWidth: 0.5))
         .contextMenu {
-            Button("새 작업…", action: actions.add)
-            Button("완료한 작업…", action: actions.archive)
-            Button("설정…", action: actions.settings)
+            HistoryMenuItems(store: store, actions: actions)
+            Button(L("새 작업…"), action: actions.add)
+            Button(L("완료한 작업…"), action: actions.archive)
             Divider()
-            Button("TaskPanel 종료", action: actions.quit)
+            Button(L("설정…"), action: actions.settings)
+            Button(L("도움말"), action: actions.help)
+            Divider()
+            Button(L("TaskPanel 종료"), action: actions.quit)
         }
         .fixedSize(horizontal: false, vertical: true)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
@@ -185,11 +210,14 @@ struct PanelView: View {
     private var footer: some View {
         HStack(spacing: 2) {
             PanelHover(state: state) { over in
-                IconButton(symbol: "plus", help: "새 작업", hovering: over, action: actions.add)
+                IconButton(symbol: "plus", help: L("새 작업"), hovering: over, action: actions.add)
+            }
+            PanelHover(state: state) { over in
+                IconButton(symbol: "gearshape", help: L("설정"), hovering: over, action: actions.settings)
             }
             Spacer()
             PanelHover(state: state) { over in
-                IconButton(symbol: "xmark", help: "패널 닫기", hovering: over, action: actions.close)
+                IconButton(symbol: "xmark", help: L("패널 닫기"), hovering: over, action: actions.close)
             }
         }
         .padding(.horizontal, 4)
@@ -220,7 +248,7 @@ struct ItemRow: View {
                             .foregroundStyle(.primary)
                         // A task without steps shows only its title.
                         if !item.steps.isEmpty {
-                            Text(item.currentStep?.title ?? "완료")
+                            Text(item.currentStep?.title ?? L("모든 단계 완료"))
                                 .font(.system(size: 11))
                                 .foregroundStyle(.secondary)
                         }
@@ -233,11 +261,12 @@ struct ItemRow: View {
                             .font(.system(size: 11).monospacedDigit())
                             .foregroundStyle(.secondary)
                             .opacity(showComplete ? 0 : 1)
-                        if showComplete {
-                            Button("완료", action: complete)
-                                .buttonStyle(PillButtonStyle(kind: .primary, size: .small))
-                                .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .trailing)))
-                        }
+                        // Always laid out (only shown on hover), so a one-line row
+                        // doesn't grow and push the rows below when the button appears.
+                        Button(L("완료"), action: complete)
+                            .buttonStyle(PillButtonStyle(kind: .primary, size: .small))
+                            .scaleEffect(showComplete ? 1 : 0.9, anchor: .trailing)
+                            .reserved(visible: showComplete)
                     }
                     .animation(Theme.hoverAnimation, value: showComplete)
                 }
@@ -283,21 +312,28 @@ struct ItemRow: View {
     /// Reordering lives here (and in the CLI) because dragging a row moves the panel.
     @ViewBuilder private var rowMenu: some View {
         let index = store.items.firstIndex { $0.id == item.id } ?? 0
-        Button("수정…") { actions.edit(item) }
+        HistoryMenuItems(store: store, actions: actions)
+        Button(L("수정…")) { actions.edit(item) }
         Divider()
-        Button("맨 위로") { withAnimation(.snappy) { store.move(item.id, toIndex: 0) } }
-            .disabled(index == 0)
-        Button("위로") { withAnimation(.snappy) { store.move(item.id, toIndex: index - 1) } }
-            .disabled(index == 0)
-        Button("아래로") { withAnimation(.snappy) { store.move(item.id, toIndex: index + 1) } }
-            .disabled(index >= store.items.count - 1)
+        // By D-day the list sorts itself; moving a row would be undone on the next save.
+        if store.order == .manual {
+            Button(L("맨 위로")) { withAnimation(.snappy) { store.move(item.id, toIndex: 0) } }
+                .disabled(index == 0)
+            Button(L("위로")) { withAnimation(.snappy) { store.move(item.id, toIndex: index - 1) } }
+                .disabled(index == 0)
+            Button(L("아래로")) { withAnimation(.snappy) { store.move(item.id, toIndex: index + 1) } }
+                .disabled(index >= store.items.count - 1)
+            Divider()
+        }
+        Button(L("완료")) { complete() }
         Divider()
-        Button("완료") { complete() }
+        Button(L("새 작업…"), action: actions.add)
+        Button(L("완료한 작업…"), action: actions.archive)
         Divider()
-        Button("새 작업…", action: actions.add)
-        Button("완료한 작업…", action: actions.archive)
-        Button("설정…", action: actions.settings)
-        Button("TaskPanel 종료", action: actions.quit)
+        Button(L("설정…"), action: actions.settings)
+        Button(L("도움말"), action: actions.help)
+        Divider()
+        Button(L("TaskPanel 종료"), action: actions.quit)
     }
 }
 
@@ -315,9 +351,10 @@ struct StepList: View {
                     .font(.system(size: 10.5).monospacedDigit())
                     .foregroundStyle(.tertiary)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                 Spacer(minLength: 0)
                 PanelHover(state: state) { over in
-                    IconButton(symbol: "pencil", help: "작업 수정", hovering: over) { actions.edit(item) }
+                    IconButton(symbol: "pencil", help: L("작업 수정"), hovering: over) { actions.edit(item) }
                 }
             }
             .padding(.leading, 23)
@@ -368,14 +405,13 @@ struct StepRow: View {
                         .font(.system(size: 10.5).monospacedDigit())
                         .foregroundStyle(.tertiary)
                         .opacity(showButton ? 0 : (step.done ? 0.4 : 1))
-                    if showButton {
-                        Button(step.done ? "되돌리기" : "완료") {
-                            justToggled = true
-                            setDone(!step.done)
-                        }
-                        .buttonStyle(PillButtonStyle(kind: step.done ? .secondary : .primary, size: .small))
-                        .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .trailing)))
+                    Button(step.done ? L("되돌리기") : L("완료")) {
+                        justToggled = true
+                        setDone(!step.done)
                     }
+                    .buttonStyle(PillButtonStyle(kind: step.done ? .secondary : .primary, size: .small))
+                    .scaleEffect(showButton ? 1 : 0.9, anchor: .trailing)
+                    .reserved(visible: showButton)
                 }
                 .frame(minWidth: 40, alignment: .trailing)
                 .animation(Theme.hoverAnimation, value: showButton)

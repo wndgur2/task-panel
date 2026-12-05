@@ -25,6 +25,84 @@ enum Urgency {
     case relaxed, tight, critical, finished
 }
 
+/// Hours needed per remaining weekday that still count as relaxed (green) and tight
+/// (yellow); anything above is critical. Set in Settings → 일반, shared with the CLI.
+struct UrgencyRule: Equatable {
+    var relaxed: Double
+    var tight: Double
+
+    static let standard = UrgencyRule(relaxed: 2, tight: 4)
+
+    /// "2시간", "2.5시간"
+    static func label(_ hours: Double) -> String {
+        L("{hours}시간", ["hours": Fmt.number(hours)])
+    }
+    static let step = 0.5
+    static let maxHours = 12.0
+
+    private static let relaxedKey = "urgencyRelaxedHours"
+    private static let tightKey = "urgencyTightHours"
+
+    static var current: UrgencyRule {
+        let defaults = AppPaths.defaults
+        let relaxed = defaults.object(forKey: relaxedKey) as? Double ?? standard.relaxed
+        let tight = defaults.object(forKey: tightKey) as? Double ?? standard.tight
+        return UrgencyRule(relaxed: relaxed, tight: tight).clamped
+    }
+
+    func save() {
+        AppPaths.defaults.set(relaxed, forKey: Self.relaxedKey)
+        AppPaths.defaults.set(tight, forKey: Self.tightKey)
+    }
+
+    /// Keeps relaxed below tight, both within a workday's reach.
+    var clamped: UrgencyRule {
+        let r = min(max(relaxed, Self.step), Self.maxHours - Self.step)
+        let t = min(max(tight, r + Self.step), Self.maxHours)
+        return UrgencyRule(relaxed: r, tight: t)
+    }
+}
+
+/// The panel's task order. By D-day (the default) the list keeps itself sorted on every
+/// save, in the app and the CLI alike, so list numbers always match the panel. Manual is
+/// the order the user sets with the row menu / `taskpanel move`. Shared with the CLI.
+enum TaskOrder: String {
+    case dday, manual
+
+    private static let key = "taskOrder"
+
+    static var current: TaskOrder {
+        AppPaths.defaults.string(forKey: key).flatMap(TaskOrder.init(rawValue:)) ?? .dday
+    }
+
+    func save() { AppPaths.defaults.set(rawValue, forKey: Self.key) }
+
+    /// By D-day: overdue first, then the nearest due date; on the same day the more
+    /// urgent task first; finished tasks (every step done) last. Ties keep their order.
+    func apply(_ items: [WorkItem], now: Date = Date(), rule: UrgencyRule = .current) -> [WorkItem] {
+        guard self == .dday else { return items }
+        let calendar = Calendar.current
+        func rank(_ urgency: Urgency) -> Int {
+            switch urgency {
+            case .critical: return 0
+            case .tight: return 1
+            case .relaxed: return 2
+            case .finished: return 3
+            }
+        }
+        let keyed = items.enumerated().map { index, item -> (item: WorkItem, finished: Bool, day: Date, rank: Int, index: Int) in
+            let urgency = Pace(due: item.due, steps: item.steps, now: now, rule: rule).urgency
+            return (item, urgency == .finished, calendar.startOfDay(for: item.due), rank(urgency), index)
+        }
+        return keyed.sorted { a, b in
+            if a.finished != b.finished { return !a.finished }
+            if a.day != b.day { return a.day < b.day }
+            if a.rank != b.rank { return a.rank < b.rank }
+            return a.index < b.index
+        }.map(\.item)
+    }
+}
+
 /// How much work is left against the weekdays left before the due date.
 struct Pace {
     /// False for a task created without steps: it has no hour estimate, so its urgency
@@ -33,12 +111,11 @@ struct Pace {
     let remainingHours: Double
     let workdays: Int
     let daysLeft: Int
+    /// Hours needed per remaining weekday: up to `relaxed` is relaxed, up to `tight` is tight, more is critical.
+    let rule: UrgencyRule
 
-    /// Hours needed per remaining weekday: up to 2h is relaxed, up to 4h is tight, more is critical.
-    static let relaxedPerDay = 2.0
-    static let tightPerDay = 4.0
-
-    init(due: Date, steps: [Step], now: Date, calendar: Calendar = .current) {
+    init(due: Date, steps: [Step], now: Date, rule: UrgencyRule = .current, calendar: Calendar = .current) {
+        self.rule = rule
         hasSteps = !steps.isEmpty
         remainingHours = steps.filter { !$0.done }.reduce(0) { $0 + max(0, $1.hours) }
         let start = calendar.startOfDay(for: now)
@@ -62,32 +139,52 @@ struct Pace {
         }
         if remainingHours <= 0 { return .finished }
         guard daysLeft >= 0, let perDay = hoursPerDay else { return .critical }
-        if perDay > Pace.tightPerDay { return .critical }
-        if perDay > Pace.relaxedPerDay { return .tight }
+        if perDay > rule.tight { return .critical }
+        if perDay > rule.relaxed { return .tight }
         return .relaxed
     }
 }
 
 enum Fmt {
-    static func hours(_ h: Double) -> String {
-        let r = (h * 10).rounded() / 10
-        return r == r.rounded() ? "\(Int(r))h" : String(format: "%.1fh", r)
+    /// "6", "1.5" (or "1,5" where the language writes it so), at most one decimal.
+    static func number(_ x: Double) -> String {
+        x.formatted(.number.precision(.fractionLength(0...1)).grouping(.never).locale(L10n.locale))
+    }
+
+    static func hours(_ h: Double) -> String { number(h) + "h" }
+
+    /// "6시간", "1.5시간": for sentences (the compact "6h" stays in lists).
+    static func longHours(_ h: Double) -> String {
+        L("{hours}시간", ["hours": number(h)])
     }
 
     static func dday(_ daysLeft: Int) -> String {
-        daysLeft == 0 ? "D-day" : daysLeft > 0 ? "D-\(daysLeft)" : "D+\(-daysLeft)"
+        daysLeft == 0 ? L("D-day") : daysLeft > 0 ? L("D-{days}", ["days": daysLeft]) : L("D+{days}", ["days": -daysLeft])
     }
 
+    /// One figure: the hours left (or, for a task without steps, the weekdays left).
+    /// Hours per day still decides the urgency color, but isn't shown.
     static func pace(_ p: Pace) -> String {
         if !p.hasSteps {
-            return p.daysLeft < 0 ? "기한 \(-p.daysLeft)일 지남" : "평일 \(p.workdays)일"
+            if p.daysLeft < 0 { return L("기한 {days}일 지남", ["days": -p.daysLeft]) }
+            // No weekday left (due on a weekend day today/tomorrow): nothing worth saying.
+            return p.workdays > 0 ? L("평일 {days}일", ["days": p.workdays]) : ""
         }
-        if p.remainingHours <= 0 { return "남은 작업 없음" }
-        let left = "남은 \(hours(p.remainingHours))"
-        if p.daysLeft < 0 { return "\(left) · 기한 \(-p.daysLeft)일 지남" }
-        guard let perDay = p.hoursPerDay else { return "\(left) · 남은 평일 없음" }
-        return "\(left) · 평일 \(p.workdays)일 · 하루 \(hours(perDay))"
+        if p.remainingHours <= 0 { return L("남은 작업 없음") }
+        return L("남은 {hours}", ["hours": longHours(p.remainingHours)])
     }
+
+    /// A date formatter for `template` in the current language, made once per language.
+    static func localDate(_ template: String) -> DateFormatter {
+        let key = "\(L10n.language.rawValue) \(template)"
+        if let cached = localDates[key] { return cached }
+        let f = DateFormatter()
+        f.locale = L10n.locale
+        f.setLocalizedDateFormatFromTemplate(template)
+        localDates[key] = f
+        return f
+    }
+    nonisolated(unsafe) private static var localDates: [String: DateFormatter] = [:]
 
     static let isoDay: DateFormatter = {
         let f = DateFormatter()
@@ -105,7 +202,10 @@ enum AppPaths {
         if let custom = ProcessInfo.processInfo.environment["TASKPANEL_DATA_DIR"], !custom.isEmpty {
             return UserDefaults(suiteName: "local.taskpanel.test") ?? .standard
         }
-        return .standard
+        // The CLI runs through a ~/bin symlink, outside the bundle, so its own .standard
+        // would be a different domain; point it at the app's settings explicitly.
+        if Bundle.main.bundleIdentifier == "local.taskpanel" { return .standard }
+        return UserDefaults(suiteName: "local.taskpanel") ?? .standard
     }()
 
     /// TASKPANEL_DATA_DIR overrides the location, so a test run never touches real data.
@@ -148,8 +248,11 @@ struct TaskFile {
 enum ItemsFile {
     static let file = TaskFile(name: "items.json")
     static var url: URL { file.url }
-    static func load() throws -> [WorkItem] { try file.load() }
-    static func save(_ items: [WorkItem]) throws { try file.save(items) }
+    /// Read in the panel's order too, so list numbers match the panel even for a file
+    /// saved while the order was manual.
+    static func load() throws -> [WorkItem] { TaskOrder.current.apply(try file.load()) }
+    /// Saved in the panel's order (sorted, unless the order is manual).
+    static func save(_ items: [WorkItem]) throws { try file.save(TaskOrder.current.apply(items)) }
     static var modificationDate: Date? { file.modificationDate }
 }
 
@@ -168,18 +271,52 @@ final class Store {
     /// Completed tasks, newest first.
     var archive: [WorkItem] = []
     /// Refreshed when the day changes, so D-day and pace roll over at midnight.
-    var now = Date()
+    var now = Date() {
+        didSet { if order == .dday { resort() } } // same-day urgency ties can flip overnight
+    }
+    /// Mirrors Settings so rows recolor as soon as the thresholds change.
+    var urgencyRule = UrgencyRule.current {
+        didSet { if order == .dday { resort() } }
+    }
+    /// Mirrors Settings; by D-day the rows' reorder items are hidden.
+    var order = TaskOrder.current {
+        didSet { resort() }
+    }
 
     /// Last file versions this store read or wrote; anything newer came from the CLI.
     @ObservationIgnored private var knownVersion: Date?
     @ObservationIgnored private var knownArchiveVersion: Date?
+
+    /// ⌘Z / ⌘⇧Z for every change made in the app (complete, delete, reorder, edit,
+    /// archive…). The panel and settings windows hand this to AppKit, so the standard
+    /// undo:/redo: actions reach it. A change from the CLI clears it: undoing past an
+    /// outside edit would silently throw that edit away.
+    @ObservationIgnored let undoManager: UndoManager = {
+        let manager = UndoManager()
+        manager.levelsOfUndo = 50
+        return manager
+    }()
+
+    private struct Snapshot {
+        var items: [WorkItem]
+        var archive: [WorkItem]
+    }
+
+    /// "실행 취소: 작업 완료" for menus; nil when there's nothing to undo (or redo).
+    private(set) var undoTitle: String?
+    private(set) var redoTitle: String?
+
+    private func refreshHistoryTitles() {
+        undoTitle = undoManager.canUndo ? L("실행 취소: {action}", ["action": undoManager.undoActionName]) : nil
+        redoTitle = undoManager.canRedo ? L("다시 실행: {action}", ["action": undoManager.redoActionName]) : nil
+    }
 
     init() {
         load()
         loadArchive()
     }
 
-    func pace(_ item: WorkItem) -> Pace { Pace(due: item.due, steps: item.steps, now: now) }
+    func pace(_ item: WorkItem) -> Pace { Pace(due: item.due, steps: item.steps, now: now, rule: urgencyRule) }
 
     /// Picks up edits made outside the app (the CLI / chat skill).
     func reloadIfChanged() {
@@ -189,6 +326,7 @@ final class Store {
 
     func upsert(_ item: WorkItem) {
         reloadIfChanged()
+        checkpoint(items.contains { $0.id == item.id } ? L("작업 변경") : L("작업 추가"))
         if let i = items.firstIndex(where: { $0.id == item.id }) {
             items[i] = item
         } else {
@@ -199,12 +337,14 @@ final class Store {
 
     func delete(_ id: UUID) {
         reloadIfChanged()
+        checkpoint(L("작업 삭제"))
         items.removeAll { $0.id == id }
         save()
     }
 
     func setDone(_ itemID: UUID, step stepID: UUID, _ done: Bool) {
         reloadIfChanged()
+        checkpoint(done ? L("단계 완료") : L("단계 되돌리기"))
         guard let i = items.firstIndex(where: { $0.id == itemID }),
               let j = items[i].steps.firstIndex(where: { $0.id == stepID }) else { return }
         items[i].steps[j].done = done
@@ -214,6 +354,7 @@ final class Store {
     /// Moves the item to `index` (clamped), as the row menu's top / up / down do.
     func move(_ id: UUID, toIndex index: Int) {
         reloadIfChanged()
+        checkpoint(L("순서 바꾸기"))
         guard let from = items.firstIndex(where: { $0.id == id }) else { return }
         let item = items.remove(at: from)
         items.insert(item, at: min(max(index, 0), items.count))
@@ -224,6 +365,7 @@ final class Store {
     /// so restoring brings it back unchanged.
     func complete(_ id: UUID) {
         reloadIfChanged()
+        checkpoint(L("작업 완료"))
         guard let i = items.firstIndex(where: { $0.id == id }) else { return }
         var item = items.remove(at: i)
         item.completedAt = Date()
@@ -236,6 +378,7 @@ final class Store {
     /// Puts an archived task back at the top of the panel.
     func restore(_ id: UUID) {
         reloadIfChanged()
+        checkpoint(L("완료한 작업 되돌리기"))
         guard let i = archive.firstIndex(where: { $0.id == id }) else { return }
         var item = archive.remove(at: i)
         item.completedAt = nil
@@ -244,16 +387,89 @@ final class Store {
         saveArchive()
     }
 
+    /// Removes one completed task for good.
+    func deleteArchived(_ id: UUID) {
+        reloadIfChanged()
+        checkpoint(L("완료한 작업 삭제"))
+        archive.removeAll { $0.id == id }
+        saveArchive()
+    }
+
+    /// Empties the archive for good.
+    func clearArchive() {
+        reloadIfChanged()
+        checkpoint(L("완료한 작업 전체 삭제"))
+        archive.removeAll()
+        saveArchive()
+    }
+
+    /// Records the state about to change, so ⌘Z can bring it back. Call after
+    /// reloadIfChanged(), before the change.
+    private func checkpoint(_ name: String) {
+        let before = Snapshot(items: items, archive: archive)
+        undoManager.registerUndo(withTarget: self) { store in
+            MainActor.assumeIsolated { store.revert(to: before, name: name) }
+        }
+        undoManager.setActionName(name)
+        refreshHistoryTitles()
+    }
+
+    /// Puts a recorded state back, and records the current one so the step can be redone
+    /// (UndoManager files a registration made while undoing as a redo).
+    private func revert(to snapshot: Snapshot, name: String) {
+        let current = Snapshot(items: items, archive: archive)
+        undoManager.registerUndo(withTarget: self) { store in
+            MainActor.assumeIsolated { store.revert(to: current, name: name) }
+        }
+        undoManager.setActionName(name)
+        let itemsChanged = items != snapshot.items
+        let archiveChanged = archive != snapshot.archive
+        items = snapshot.items
+        archive = snapshot.archive
+        if archiveChanged { saveArchive() }
+        if itemsChanged { save() }
+    }
+
+    /// Undo/redo, first picking up CLI edits (which clear the history).
+    func undo() -> Bool {
+        reloadIfChanged()
+        guard undoManager.canUndo else { return false }
+        undoManager.undo()
+        refreshHistoryTitles()
+        return true
+    }
+
+    func redo() -> Bool {
+        reloadIfChanged()
+        guard undoManager.canRedo else { return false }
+        undoManager.redo()
+        refreshHistoryTitles()
+        return true
+    }
+
+    /// Puts the list in the panel's order after a settings change. Not undoable: it
+    /// follows the setting, and undo wouldn't keep a sorted list unsorted anyway.
+    private func resort() {
+        let sorted = order.apply(items, now: now, rule: urgencyRule)
+        guard sorted != items else { return }
+        items = sorted
+        save()
+    }
+
     private func load() {
+        undoManager.removeAllActions()
+        refreshHistoryTitles()
         knownVersion = ItemsFile.modificationDate
         if let loaded = Self.read(ItemsFile.file) {
-            items = loaded
+            items = order.apply(loaded, now: now, rule: urgencyRule)
         } else {
             knownVersion = nil
         }
     }
 
     private func loadArchive() {
+        undoManager.removeAllActions()
+        refreshHistoryTitles()
         knownArchiveVersion = ArchiveFile.modificationDate
         if let loaded = Self.read(ArchiveFile.file) {
             archive = loaded
@@ -275,6 +491,9 @@ final class Store {
     }
 
     private func save() {
+        // Every change lands in the panel's order (a new task, a changed due date, a step
+        // done that changes the urgency…), in the same animation as the change itself.
+        items = order.apply(items, now: now, rule: urgencyRule)
         do {
             try ItemsFile.save(items)
             knownVersion = ItemsFile.modificationDate

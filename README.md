@@ -1,89 +1,95 @@
+<p align="center"><b>English</b> · <a href="README.ko.md">한국어</a> · <a href="README.ja.md">日本語</a> · <a href="README.zh-Hans.md">简体中文</a> · <a href="README.zh-Hant.md">繁體中文</a> · <a href="README.es.md">Español</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a></p>
+
 # TaskPanel
 
-화면 우상단에 떠 있는 macOS 작업 패널. 진행 중인 큰 작업들의 **현재 단계 · D-day · 긴급도**를 늘 눈에 보이게 해서, 무엇을 마무리해야 하는지 바로 판단하게 해 줍니다.
+A macOS task panel that floats at the top right of your screen. It keeps the **current step · D-day · urgency** of your big tasks in view, so you can tell at a glance what to wrap up next.
 
 <p align="center">
-  <img src="site/img/panel.png" width="232" alt="TaskPanel 패널">
+  <img src="site/img/panel.png" width="232" alt="TaskPanel panel">
   &nbsp;&nbsp;
-  <img src="site/img/editor.png" width="460" alt="작업 수정 창">
+  <img src="site/img/editor.png" width="460" alt="Edit Task window">
 </p>
 
-**웹페이지:** https://wndgur2.github.io/task-panel/
+**Website:** https://wndgur2.github.io/task-panel/
 
-## 기능
+## Features
 
-- **플로팅 패널**: 항상 위에 떠 있고, 평소엔 반투명하게 있다가 마우스를 올리면 선명해집니다. 어디든 끌어서 옮기고, 닫으면 화면 우상단 모서리(hot corner)로 다시 엽니다.
-- **작업과 단계**: 작업마다 단계와 단계별 예상 시간을 둡니다. 단계는 선택이며, 단계 없는 작업은 마감일만으로 긴급도를 정합니다.
-- **긴급도**: 남은 단계 시간 ÷ 마감까지 남은 평일 수. 하루 2시간 이하 초록, 4시간 이하 노랑, 그 이상이나 기한 초과는 빨강.
-- **완료와 아카이브**: 단계나 작업 위에 마우스를 올리면 완료 버튼이 나옵니다. 완료한 작업은 아카이브로 가고, 우클릭 → "완료한 작업…"에서 되돌릴 수 있습니다.
-- **AI 초안과 자동완성(선택)**: OpenAI API 키를 설정하면 작업 이름으로 단계 초안을 만들고, 제목·설명 입력에 회색 자동완성을 보여 줍니다(Tab으로 수락).
-- **CLI**: 앱 바이너리가 곧 `taskpanel` CLI입니다. CLI로 바꾼 내용은 떠 있는 패널에 1초 안에 반영됩니다.
+- **Floating panel**: Always on top. It stays translucent and turns solid when you hover over it. Drag it anywhere; after you close it, reopen it from the top-right corner of the screen (hot corner).
+- **Tasks and steps**: Each task has steps, each with an estimated number of hours. Steps are optional; a task without steps gets its urgency from the due date alone.
+- **Urgency**: Remaining step hours ÷ workdays left until the due date. By default, up to 2 hours a day is green, up to 4 hours is yellow, and anything above that or overdue is red. Change the thresholds in Settings → General.
+- **Sorted by D-day**: By default the panel sorts itself so overdue tasks and tasks due soon come first. Set Settings → General → Task order to Manual to arrange tasks yourself from the right-click menu or with `taskpanel move`.
+- **Completing and archiving**: Hover over a step or task to show the Done button. Completed tasks collect in the Completed tab in Settings, where you can restore or delete them.
+- **AI drafts and autocomplete (optional)**: With an OpenAI API key, TaskPanel drafts steps from a task name and shows gray inline suggestions as you type a title or description (press Tab to accept).
+- **8 languages**: 한국어, English, 日本語, 简体中文, 繁體中文, Español, Français, Deutsch. TaskPanel follows your macOS language by default; change it in Settings → General → Language (applies right away). The CLI follows the app's language; override it with `--lang <code>`.
+- **CLI**: The app binary is the `taskpanel` CLI. Changes made with the CLI show up in the open panel within a second.
+- **Menu bar and Settings**: The menu bar icon opens New Task, Show/Hide Panel, Settings (⌘,), Help, and About. The gear button under the panel opens Settings too. Settings covers language, open at login, the menu bar icon, reopening from the screen corner, panel opacity, urgency thresholds, the global shortcut, your OpenAI key, and copying the agent skill (SKILL.md).
 
-## 키보드
+## Keyboard
 
-| 키 | 동작 |
+| Key | Action |
 |---|---|
-| **⌥⌘T** (전역) | 패널을 열고 키보드 포커스를 줍니다. 다시 누르면 원래 앱으로 돌아갑니다 |
-| Tab, ↓ / Shift-Tab, ↑ | 작업 → 그 작업의 단계들 → 다음 작업 순으로 이동 |
-| Return | 포커스된 작업 수정 (단계면 그 단계 이름에 포커스) |
-| ⌘Return | 포커스된 작업 또는 단계 완료 |
-| ⌘N | 새 작업 |
-| Esc | 원래 앱으로 돌아가기 |
-| ⌘W | 패널 닫기 |
+| **⌥⌘T** (global, configurable in Settings) | Opens the panel and gives it keyboard focus. Press again to return to the previous app |
+| Tab, ↓ / Shift-Tab, ↑ | Move from a task → its steps → the next task |
+| Return | Edit the focused task (for a step, focuses that step's name) |
+| ⌘Return | Complete the focused task or step |
+| ⌘N | New task |
+| Esc | Return to the previous app |
+| ⌘W | Close the panel |
+| ⌘Z / ⌘⇧Z | Undo / Redo (complete, delete, reorder, edit; also in the Settings window. Right after a mouse action, use Undo in the right-click menu) |
 
-<img src="site/img/keyboard.png" width="232" alt="키보드 포커스">
+<img src="site/img/keyboard.png" width="232" alt="Keyboard focus">
 
-작업 창에서는 Tab으로 이름 → 마감일 → 설명 → 버튼 순으로 이동하고, 마감일에서는 ←→(하루) ↑↓(일주일) ⇧←→(한 달) T(오늘)로 날짜를 바꿉니다. ⌘Return으로 저장합니다.
+In the task window, Tab moves through Name → Due date → Description → Buttons. In the due date field, ←→ (1 day), ↑↓ (1 week), ⇧←→ (1 month), and T (today) change the date. ⌘Return saves.
 
-## 설치
+## Installation
 
-요구 사항: macOS 15 이상, Apple Silicon.
+Requirements: macOS 15 or later, Apple Silicon.
 
-### 릴리즈에서 받기
+### Download a release
 
-1. [Releases](https://github.com/wndgur2/task-panel/releases)에서 `TaskPanel-v*.zip`을 받아 압축을 풉니다.
-2. `TaskPanel.app`을 `~/Applications`(또는 `/Applications`)로 옮깁니다.
-3. 앱은 공증(notarize)되지 않은 ad-hoc 서명이라 처음 열 때 macOS가 막습니다. 한 번만 격리 표시를 지워 주세요.
+1. Download `TaskPanel-v*.zip` from [Releases](https://github.com/wndgur2/task-panel/releases) and unzip it.
+2. Move `TaskPanel.app` to `~/Applications` (or `/Applications`).
+3. The app is ad-hoc signed and not notarized, so macOS blocks it the first time you open it. Clear the quarantine flag once:
 
    ```bash
    xattr -dr com.apple.quarantine ~/Applications/TaskPanel.app
    ```
 
-4. 앱을 엽니다. Dock 아이콘 없이 패널만 뜹니다.
+4. Open the app. Only the panel appears, with no Dock icon.
 
-CLI로도 쓰려면 바이너리를 PATH에 연결합니다.
+To use the CLI too, link the binary into your PATH:
 
 ```bash
 ln -sf ~/Applications/TaskPanel.app/Contents/MacOS/TaskPanel ~/bin/taskpanel
 ```
 
-### 소스에서 빌드
+### Build from source
 
-Xcode 없이 Command Line Tools의 `swiftc`만 있으면 됩니다.
+No Xcode needed, just `swiftc` from the Command Line Tools.
 
 ```bash
-./build.sh            # ./TaskPanel.app 빌드
-./build.sh install    # 빌드 → ~/Applications에 복사 → 재실행 → ~/bin/taskpanel 링크
+./build.sh            # build ./TaskPanel.app
+./build.sh install    # build → copy to ~/Applications → relaunch → link ~/bin/taskpanel
 ```
 
 ## CLI
 
 ```bash
-taskpanel list                                     # 작업·단계·페이스
-taskpanel add "API 문서 업데이트" --due fri --step "예제 코드 갱신=2" --step "리뷰 반영=1"
-taskpanel done 1                                   # 1번 작업의 현재 단계 완료
-taskpanel complete 1                               # 1번 작업 완료(아카이브)
-taskpanel help                                     # 전체 명령
+taskpanel list                                     # tasks, steps, and pace
+taskpanel add "Update API docs" --due fri --step "Refresh code samples=2" --step "Address review comments=1"
+taskpanel done 1                                   # complete the current step of task 1
+taskpanel complete 1                               # complete task 1 (archive it)
+taskpanel help                                     # all commands
 ```
 
-`--json`을 붙이면 기계가 읽기 좋은 출력이 나옵니다. 날짜는 `YYYY-MM-DD`, `today`, `tomorrow`, `+N`, 요일(`fri`)을 받습니다.
+Add `--json` for machine-readable output. Dates accept `YYYY-MM-DD`, `today`, `tomorrow`, `+N`, or a weekday (`fri`).
 
-## 데이터
+## Data
 
-모든 데이터는 로컬에 있습니다: `~/Library/Application Support/TaskPanel/`
+All data stays local: `~/Library/Application Support/TaskPanel/`
 
-- `items.json`: 패널의 작업
-- `archive.json`: 완료한 작업
-- `config.json`: OpenAI API 키와 모델(권한 0600). 우클릭 → "설정…"에서 입력합니다.
+- `items.json`: tasks on the panel
+- `archive.json`: completed tasks
+- `config.json`: OpenAI API key and model (permissions 0600). Enter them in menu bar icon → Settings… → AI.
 
-`TASKPANEL_DATA_DIR`을 지정하면 다른 폴더를 씁니다(테스트용).
+Set `TASKPANEL_DATA_DIR` to use a different folder (for testing).

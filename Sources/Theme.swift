@@ -33,6 +33,15 @@ struct SoftField: ViewModifier {
 
 extension View {
     func softField(focused: Bool = false) -> some View { modifier(SoftField(focused: focused)) }
+
+    /// Keeps the view's space in the layout while hidden, so showing it moves nothing else.
+    func reserved(visible: Bool) -> some View {
+        opacity(visible ? 1 : 0)
+            .allowsHitTesting(visible)
+            .disabled(!visible) // and out of the Tab order
+            .accessibilityHidden(!visible)
+            .animation(Theme.hoverAnimation, value: visible)
+    }
 }
 
 // MARK: Buttons
@@ -155,7 +164,7 @@ struct SheetHeader: View {
             Text(title)
                 .font(.system(size: 13, weight: .semibold))
             Spacer()
-            IconButton(symbol: "xmark", help: "닫기", action: onClose)
+            IconButton(symbol: "xmark", help: L("닫기"), action: onClose)
         }
         .padding(.leading, 18)
         .padding(.trailing, 12)
