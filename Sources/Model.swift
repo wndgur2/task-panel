@@ -162,14 +162,10 @@ enum Fmt {
         daysLeft == 0 ? L("D-day") : daysLeft > 0 ? L("D-{days}", ["days": daysLeft]) : L("D+{days}", ["days": -daysLeft])
     }
 
-    /// One figure: the hours left (or, for a task without steps, the weekdays left).
+    /// One figure: the hours left. A task without steps shows nothing; its D-day says it all.
     /// Hours per day still decides the urgency color, but isn't shown.
     static func pace(_ p: Pace) -> String {
-        if !p.hasSteps {
-            if p.daysLeft < 0 { return L("기한 {days}일 지남", ["days": -p.daysLeft]) }
-            // No weekday left (due on a weekend day today/tomorrow): nothing worth saying.
-            return p.workdays > 0 ? L("평일 {days}일", ["days": p.workdays]) : ""
-        }
+        if !p.hasSteps { return "" }
         if p.remainingHours <= 0 { return L("남은 작업 없음") }
         return L("남은 {hours}", ["hours": longHours(p.remainingHours)])
     }

@@ -85,8 +85,6 @@
  "D-day": "D-day",
  "D-{days}": "D-{days}",
  "D+{days}": "D+{days}",
- "기한 {days}일 지남": "逾期 {days} 天",
- "평일 {days}일": "平日 {days} 天",
  "남은 작업 없음": "沒有剩餘工作",
  "남은 {hours}": "剩 {hours}",
  "실행 취소: {action}": "還原{action}",
