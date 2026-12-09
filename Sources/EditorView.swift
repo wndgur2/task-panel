@@ -409,12 +409,12 @@ struct EditorView: View {
 
     private var calendarKeys: some View {
         ZStack {
-            Button("") { shiftDue(.day, by: -1) }.keyboardShortcut(.leftArrow, modifiers: [])
-            Button("") { shiftDue(.day, by: 1) }.keyboardShortcut(.rightArrow, modifiers: [])
+            // One button per arrow: SwiftUI matches arrow shortcuts without telling Shift
+            // apart, so a separate Shift-→ button caught plain → too. Shift is read here.
+            Button("") { shiftDue(Self.shiftHeld ? .month : .day, by: -1) }.keyboardShortcut(.leftArrow, modifiers: [])
+            Button("") { shiftDue(Self.shiftHeld ? .month : .day, by: 1) }.keyboardShortcut(.rightArrow, modifiers: [])
             Button("") { shiftDue(.day, by: -7) }.keyboardShortcut(.upArrow, modifiers: [])
             Button("") { shiftDue(.day, by: 7) }.keyboardShortcut(.downArrow, modifiers: [])
-            Button("") { shiftDue(.month, by: -1) }.keyboardShortcut(.leftArrow, modifiers: .shift)
-            Button("") { shiftDue(.month, by: 1) }.keyboardShortcut(.rightArrow, modifiers: .shift)
             Button("") { model.due = Calendar.current.startOfDay(for: now) }.keyboardShortcut("t", modifiers: [])
             Button("") { closeCalendar() }.keyboardShortcut(.return, modifiers: [])
             Button("") { closeCalendar() }.keyboardShortcut(.space, modifiers: [])
@@ -425,6 +425,10 @@ struct EditorView: View {
         .opacity(0)
         .frame(width: 0, height: 0)
         .accessibilityHidden(true)
+    }
+
+    private static var shiftHeld: Bool {
+        NSApp.currentEvent?.modifierFlags.contains(.shift) ?? false
     }
 
     /// Closes the calendar and keeps the keyboard on the due date.
